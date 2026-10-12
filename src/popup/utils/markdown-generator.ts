@@ -494,7 +494,8 @@ export function generateMarkdownMinutes(meetingData: MeetingData): string {
   if (meetingData.chapters && meetingData.chapters.length > 0) {
     minutes += `## 会议章节\n\n`;
     const meetingDuration = meetingData.metadata?.duration || 0;
-    meetingData.chapters.forEach((chapter, index) => {
+    const chapters = meetingData.chapters;
+    chapters.forEach((chapter, index) => {
       minutes += `### ${index + 1}. ${chapter.title}\n\n`;
       if (chapter.summary) {
         minutes += `${chapter.summary}\n\n`;
@@ -507,8 +508,8 @@ export function generateMarkdownMinutes(meetingData: MeetingData): string {
         chapter.end_time > 0;
       const endTime = hasValidEndTime
         ? chapter.end_time
-        : index < meetingData.chapters.length - 1
-          ? meetingData.chapters[index + 1].start_time
+        : index < chapters.length - 1
+          ? chapters[index + 1].start_time
           : meetingDuration;
       minutes += `*${formatTime(chapter.start_time)} - ${formatTime(endTime)}*\n\n`;
     });

@@ -589,9 +589,14 @@ export async function handleAPIResponse(payload: {
       }
     }
 
-    // 提取会议章节（优先使用已提取的 chapters，回退到旧 API）
-    if (meetingData.chapters && meetingData.chapters.length > 0) {
-      // 已有章节数据（来自 chapter_details、minutes 或 timeline_chapters）
+    // 提取会议章节（仅使用真正的会议章节；timeline 是时间轴兜底，不计入章节统计）
+    // 统计口径见 openspec change fix-new-ui-extraction-gaps 的 statistics-display 规格
+    if (
+      meetingData.chapters &&
+      meetingData.chapters.length > 0 &&
+      meetingData.chapters_source !== 'timeline'
+    ) {
+      // 已有真正的章节数据（来自 chapter_details 或 minutes.chapters）
       const meetingDuration = meetingData.metadata?.duration || 0;
       // 先按 start_time 排序，确保章节顺序正确
       const sortedChapters = [...meetingData.chapters].sort(

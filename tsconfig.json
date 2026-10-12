@@ -12,7 +12,7 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "noEmit": true,
-    "types": ["chrome", "node"]
+    "types": ["chrome", "node", "jest"]
   },
   "include": ["src/**/*"],
   "exclude": ["node_modules", "dist"]

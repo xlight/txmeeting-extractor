@@ -48,8 +48,14 @@ export function SummaryView() {
   } = meetingData || {};
 
   // 检查数据可用性
+  // 主题纪要：旧链路 topic_summary_data 优先，回退新版 query API 的 deepseek_summary（主题摘要）
   const hasTopicSummary =
-    topic_summary_data && topic_summary_data.summary_status === 2;
+    (topic_summary_data && topic_summary_data.summary_status === 2) ||
+    (deepseek_summary_data && deepseek_summary_data.summary_status === 2);
+  // deepseek 解包结果充当「主题纪要」展示且无独立旧主题时，不重复显示 DeepSeek 纪要卡
+  const deepSeekAsTopicSummary =
+    !!(deepseek_summary_data && deepseek_summary_data.summary_status === 2) &&
+    !topic_summary_data;
   const hasChapterSummary =
     chapter_summary_data && chapter_summary_data.summary_status === 2;
   const hasSpeakerSummary =
@@ -87,7 +93,7 @@ export function SummaryView() {
   const completeMarkdown = useMemo(() => {
     if (!meetingData) return '';
     return generateCompleteMinutesMarkdown(
-      hasTopicSummary ? topic_summary_data : undefined,
+      hasTopicSummary ? (topic_summary_data || deepseek_summary_data) : undefined,
       hasChapterSummary ? chapter_summary_data : undefined,
       hasSpeakerSummary ? speaker_summary_data : undefined,
       hasTodos ? todo_items : undefined,
@@ -131,7 +137,7 @@ export function SummaryView() {
     const items = [];
     if (hasOfficialTemplateSummary)
       items.push({ id: 'official-template', label: '智能总结', icon: '📝' });
-    if (hasDeepSeekSummary)
+    if (hasDeepSeekSummary && !deepSeekAsTopicSummary)
       items.push({ id: 'deepseek', label: 'DeepSeek纪要', icon: '🤖' });
     if (hasTopicSummary)
       items.push({ id: 'topic', label: '主题纪要', icon: '💡' });
@@ -250,8 +256,8 @@ export function SummaryView() {
           </div>
         )}
 
-        {/* 优先级1: DeepSeek纪要 */}
-        {hasDeepSeekSummary && (
+        {/* 优先级1: DeepSeek纪要（若已被「主题纪要」展示则不再重复） */}
+        {hasDeepSeekSummary && !deepSeekAsTopicSummary && (
           <div id="deepseek" className={styles.cardSection}>
             <DeepSeekSummaryCard
               data={deepseek_summary_data}
@@ -264,7 +270,7 @@ export function SummaryView() {
         {hasTopicSummary && (
           <div id="topic" className={styles.cardSection}>
             <TopicSummaryCard
-              data={topic_summary_data}
+              data={(topic_summary_data || deepseek_summary_data)!}
               onCopy={() => handleCardCopy('主题纪要')}
             />
           </div>

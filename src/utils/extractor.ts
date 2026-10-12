@@ -54,6 +54,11 @@ import {
   isQuerySummaryAndNoteResponse,
   isQueryTimelineResponse,
   SummaryDataBase,
+  TodoItemData,
+  MeetingCreator,
+  ShareInfo,
+  TodoData,
+  SummaryWrapperData,
 } from '../types/meeting';
 import { formatDuration } from './format';
 
@@ -130,12 +135,39 @@ export function extractFromCommonRecordInfo(
       }
     : undefined;
 
+  // 创建者信息（record_creator）
+  let creator: MeetingCreator | undefined;
+  if (data.record_creator) {
+    const rc = data.record_creator;
+    const name = rc.creator_name || rc.creator_nick_name || rc.creator_name_v2 || '';
+    creator = {
+      uid: rc.creator_uid,
+      name: name || undefined,
+      app_id: rc.creator_appId,
+    };
+    // 全部字段为空时不生成创建者信息
+    if (!name && !rc.creator_uid && !rc.creator_appId) {
+      creator = undefined;
+    }
+  }
+
+  // 分享与下载权限（share_info）
+  const shareInfo: ShareInfo | undefined = {
+    allow_download: data.allow_download,
+    sharing_state: data.sharing_state,
+    has_password: !!(data.pwd || data.sharing_pwd),
+    total_view_count: parseNumber(data.total_view_counts),
+    total_download_count: parseNumber(data.total_download_counts),
+  };
+
   return {
     metadata,
     participants: data.meeting_members
       ?.map(convertMeetingMember)
       .filter(Boolean) as Participant[],
     recording_info: recording,
+    creator,
+    share_info: shareInfo,
   };
 }
 
@@ -264,20 +296,37 @@ export function extractMeetingData(apiResponses: {
       hasTimelineChapters: !!queryTimelineData.timeline_chapters,
       timelineChaptersLength: queryTimelineData.timeline_chapters?.length,
     });
+    // 记录章节来源：timeline 表示时间轴兜底，不应计入「章节数量」统计
+    let chaptersSource: 'chapter_details' | 'minutes' | 'timeline' | undefined;
+    if (chapterData.chapter_details && chapterData.chapter_details.length > 0) {
+      chaptersSource = 'chapter_details';
+    } else if (minutesData.chapters && minutesData.chapters.length > 0) {
+      chaptersSource = 'minutes';
+    } else if (
+      queryTimelineData.timeline_chapters &&
+      queryTimelineData.timeline_chapters.length > 0
+    ) {
+      chaptersSource = 'timeline';
+    }
+
     const chapters =
-      chapterData.chapter_details && chapterData.chapter_details.length > 0
-        ? chapterData.chapter_details.map((detail) => ({
+      chaptersSource === 'chapter_details'
+        ? chapterData.chapter_details!.map((detail) => ({
             id: detail.chapter_id,
             title: detail.title,
             start_time: detail.start_time,
             end_time: detail.end_time,
             summary: detail.summary,
           }))
-        : minutesData.chapters && minutesData.chapters.length > 0
+        : chaptersSource === 'minutes'
           ? minutesData.chapters
-          : queryTimelineData.timeline_chapters;
+          : chaptersSource === 'timeline'
+            ? queryTimelineData.timeline_chapters
+            : undefined;
+
     console.log('[Extractor] 🔍 最终章节数据:', {
       chaptersLength: chapters?.length,
+      chaptersSource,
       chaptersType: Array.isArray(chapters) ? 'array' : typeof chapters,
     });
 
@@ -288,6 +337,19 @@ export function extractMeetingData(apiResponses: {
       minutesDataKeywordsLength: minutesData.keywords?.length,
     });
 
+    // 待办合并：结构化（旧链路 + 新版 data.todo）优先；结构化全空时才使用正文 markdown 兜底
+    const structuredTodoItems = [
+      ...(todoData.todo_items || []),
+      ...(summaryNoteData.todo_items || []),
+    ];
+    const markdownTodoItems = summaryNoteData.todo_items_from_markdown || [];
+    const mergedTodoItems =
+      structuredTodoItems.length > 0
+        ? structuredTodoItems
+        : markdownTodoItems.length > 0
+          ? markdownTodoItems
+          : undefined;
+
     const mergedData: MeetingData = {
       // 核心数据
       metadata:
@@ -297,7 +359,8 @@ export function extractMeetingData(apiResponses: {
       participants: recordData.participants,
       action_items: minutesData.action_items,
       keywords: minutesData.keywords,
-      chapters, // 使用转换后的章节数据
+      chapters, // 使用转换后的章节数据（timeline 为时间轴兜底）
+      chapters_source: chaptersSource,
       recording_info: recordData.recording_info,
 
       // 增强数据
@@ -312,10 +375,20 @@ export function extractMeetingData(apiResponses: {
       topic_summary_data: todoData.topic_summary_data,
       chapter_summary_data: todoData.chapter_summary_data,
       speaker_summary_data: todoData.speaker_summary_data,
-      todo_items: todoData.todo_items,
+      // 待办：结构化优先，正文 markdown 兜底
+      todo_items: mergedTodoItems,
 
-      // AI 模型纪要
-      deepseek_summary_data: todoData.deepseek_summary_data,
+      // AI 模型纪要（旧链路优先，回退新版 query API）
+      deepseek_summary_data:
+        todoData.deepseek_summary_data || summaryNoteData.deepseek_summary_data,
+      template_summary_data:
+        todoData.template_summary_data || summaryNoteData.template_summary_data,
+      yuanbao_summary_data:
+        todoData.yuanbao_summary_data || summaryNoteData.yuanbao_summary_data,
+
+      // 录制元数据展示
+      creator: recordData.creator,
+      share_info: recordData.share_info,
 
       // 新版页面 API 数据
       official_template_summary_data:
@@ -619,6 +692,169 @@ export function extractFromTimeLine(
  * @param responses - 包含三种纪要类型响应的对象
  */
 /**
+ * 通用待办事项提取助手（新旧链路共用）
+ * todo_status===2 且过滤缺少必填字段（todo_id/todo_name）的项
+ * @param todo - get-mul-summary-and-todo / query-summary-and-note 的 data.todo
+ * @returns 转换后的待办列表；状态未成功或数据缺失时返回 undefined
+ */
+function extractTodoItems(todo: TodoData | null | undefined): TodoItemData[] | undefined {
+  if (!todo || todo.todo_status !== 2) {
+    return undefined;
+  }
+  const items = (todo.todo_list || [])
+    .filter((item) => item.todo_id && item.todo_name) // 确保必需字段存在
+    .map((item) => ({
+      todo_id: item.todo_id!,
+      todo_name: item.todo_name!,
+      todo_time: item.todo_time || '',
+      background: item.background || '',
+      persons: item.persons || [],
+      engine_type: item.engine_type || 0,
+      sort_by: item.sort_by || 0,
+    }));
+  return items;
+}
+
+/**
+ * 新版 query API 纪要包装结构解包
+ * 正文可能位于 topic_summary，元信息（summary_status/lang/model_status/custom 文本）在包装层；
+ * 直接结构（无 topic_summary 或 topic_summary 为空）原样返回。
+ */
+function unwrapSummary(
+  source: SummaryWrapperData | Partial<SummaryDataBase> | null | undefined
+): Partial<SummaryDataBase> | undefined {
+  if (!source) return undefined;
+
+  const wrapper = source as SummaryWrapperData;
+  const inner = wrapper.topic_summary;
+  const innerHasContent = !!(
+    inner &&
+    (inner.begin_summary ||
+      inner.end_summary ||
+      (inner.sub_points && inner.sub_points.length > 0))
+  );
+
+  if (inner && innerHasContent) {
+    return {
+      begin_summary: inner.begin_summary || '',
+      sub_points: inner.sub_points || [],
+      end_summary: inner.end_summary || '',
+      custom_summary: wrapper.custom_summary || inner.custom_summary || '',
+      orig_custom_summary:
+        wrapper.orig_custom_summary || inner.orig_custom_summary || '',
+      summary_status: wrapper.summary_status ?? inner.summary_status ?? 0,
+      lang: wrapper.lang || inner.lang || '',
+      model_status: wrapper.model_status ?? inner.model_status ?? 0,
+    };
+  }
+
+  // 包装层存在但 topic_summary 无正文时，回退使用包装层自身字段
+  return source as Partial<SummaryDataBase>;
+}
+
+/**
+ * 从官方模板纪要（智能总结）正文 markdown 解析「待办事项」章节
+ * 仅作为结构化待办不可用时的兜底来源
+ * @param markdown - official_template_summary 的 full_markdown
+ * @returns 解析出的待办条目（无章节或无列表项时返回空数组）
+ */
+export function extractTodosFromMarkdown(markdown: string): TodoItemData[] {
+  if (!markdown) return [];
+
+  // 兼容「### 四、待办事项」「## 待办事项」「待办事项」等形态
+  const headingRe =
+    /^[ \t]*#{1,4}[ \t]*(?:[一二三四五六七八九十]+[、.．][ \t]*)?待办事项[ \t]*$/m;
+  const bareRe =
+    /^[ \t]*(?:[一二三四五六七八九十]+[、.．][ \t]*)?待办事项[ \t]*$/m;
+  const match = headingRe.exec(markdown) || bareRe.exec(markdown);
+  if (!match) return [];
+
+  return parseTodoSectionFromMarkdown(
+    markdown.slice(match.index + match[0].length)
+  );
+}
+
+/**
+ * 从 @ 后的片段中提取人名（按首字符类别确定边界）
+ * - 中日韩起始（@张三 / @全体参会人员 / @施歌(华为)）：取开头连续的中日韩字符，后续正文不并入
+ * - 英文或数字起始（@Rongzhi Gu / @xxj）：取连续的非中日韩字符（允许内部空格），到中日韩字符或句末标点结束
+ */
+const CJK_START_RE = /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/;
+const CJK_NAME_RE = /^[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af·]+/;
+const NON_CJK_NAME_RE = /^[^\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af，。；、,;]+/;
+
+function extractPersonName(fragment: string): string {
+  const trimmed = (fragment || '').trim();
+  if (!trimmed) return '';
+  if (CJK_START_RE.test(trimmed[0])) {
+    const matched = trimmed.match(CJK_NAME_RE);
+    return matched ? matched[0] : trimmed;
+  }
+  const matched = trimmed.match(NON_CJK_NAME_RE);
+  return (matched ? matched[0] : trimmed)
+    .replace(/[，。；、,;.\s]+$/, '')
+    .trim();
+}
+
+/**
+ * 解析待办章节内的列表项（遇到下一个标题即结束）
+ */
+function parseTodoSectionFromMarkdown(section: string): TodoItemData[] {
+  const items: TodoItemData[] = [];
+  const lines = section.split(/\r?\n/);
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    // 章节边界：遇到新的标题（# 开头）即结束
+    if (/^#{1,6}[ \t]/.test(line)) break;
+    // 仅解析列表项（- / * / + / 数字.）
+    const listMatch = line.match(/^(?:[-*+]|\d+[.、)])\s+(.+)$/);
+    if (!listMatch) continue;
+
+    const text = listMatch[1];
+    // 先移除 markdown 加粗标记，便于人名边界处理
+    const plain = text.replace(/\*\*/g, '');
+
+    // 提取 @人名：@ 片段取到下一个 " @" 或行尾，支持含空格的英文/复合人名
+    const persons: string[] = [];
+    const personSegments: Array<{ at: string; rest: string }> = [];
+    const atSegmentRe = /@([^@]*?)(?=\s+@|$)/g;
+    let atMatch: RegExpExecArray | null;
+    while ((atMatch = atSegmentRe.exec(plain)) !== null) {
+      const fragment = atMatch[1];
+      const person = extractPersonName(fragment);
+      if (person && !persons.includes(person)) persons.push(person);
+      // @ 片段中人名之后的内容保留在待办名称里（如「@张三 负责跟进」→ 保留「负责跟进」）
+      personSegments.push({
+        at: '@' + fragment,
+        rest: person ? fragment.slice(fragment.indexOf(person) + person.length) : fragment,
+      });
+    }
+
+    // 去掉 @人名（保留人名之后的正文）后作为待办名称
+    let todoName = plain;
+    for (const segment of personSegments) {
+      todoName = todoName.replace(segment.at, segment.rest);
+    }
+    todoName = todoName.replace(/\s+/g, ' ').trim();
+    if (!todoName) continue;
+
+    items.push({
+      todo_id: 'md-todo-' + (items.length + 1),
+      todo_name: todoName,
+      todo_time: '',
+      background: '',
+      persons,
+      engine_type: 0,
+      sort_by: items.length + 1,
+    });
+  }
+
+  return items;
+}
+
+/**
  * 通用 AI 纪要数据提取函数
  * 从 Partial<SummaryDataBase> 源数据中提取并填充默认值
  */
@@ -772,22 +1008,9 @@ export function extractFromMulSummaryAndTodo(responses: {
     });
 
     if (todoData.todo_status === 2) {
-      result.todo_items =
-        todoData.todo_list
-          ?.filter(
-            (item) => item.todo_id && item.todo_name // 确保必需字段存在
-          )
-          .map((item) => ({
-            todo_id: item.todo_id!,
-            todo_name: item.todo_name!,
-            todo_time: item.todo_time || '',
-            background: item.background || '',
-            persons: item.persons || [],
-            engine_type: item.engine_type || 0,
-            sort_by: item.sort_by || 0,
-          })) || [];
+      result.todo_items = extractTodoItems(todoData);
       console.log('[Extractor] ✅ 提取待办事项数据:', {
-        todoCount: result.todo_items.length,
+        todoCount: result.todo_items?.length || 0,
         todoStatus: todoData.todo_status,
       });
     } else {
@@ -1448,6 +1671,11 @@ export function extractFromQuerySummaryAndNote(
 ): {
   official_template_summary_data?: OfficialTemplateSummaryData;
   summary_version?: number;
+  todo_items?: TodoItemData[];
+  todo_items_from_markdown?: TodoItemData[]; // 正文「待办事项」章节兜底（结构化待办优先）
+  deepseek_summary_data?: SummaryDataBase;
+  template_summary_data?: SummaryDataBase;
+  yuanbao_summary_data?: SummaryDataBase;
 } {
   if (!isQuerySummaryAndNoteResponse(response) || !response.data) {
     console.warn('[Extractor] 无效的 query-summary-and-note API 响应');
@@ -1458,11 +1686,64 @@ export function extractFromQuerySummaryAndNote(
   const result: {
     official_template_summary_data?: OfficialTemplateSummaryData;
     summary_version?: number;
+    todo_items?: TodoItemData[];
+    todo_items_from_markdown?: TodoItemData[];
+    deepseek_summary_data?: SummaryDataBase;
+    template_summary_data?: SummaryDataBase;
+    yuanbao_summary_data?: SummaryDataBase;
   } = {};
 
   // 提取版本号
   if (data.summary_version !== undefined) {
     result.summary_version = data.summary_version;
+  }
+
+  // 提取待办事项（新版页面，与旧链路 data.todo 结构相同）
+  if (data.todo) {
+    const todoItems = extractTodoItems(data.todo);
+    if (todoItems) {
+      result.todo_items = todoItems;
+      console.log('[Extractor] ✅ 从 query-summary-and-note 提取待办事项:', {
+        todoCount: todoItems.length,
+      });
+    } else {
+      console.log('[Extractor] ⚠️ query-summary-and-note 待办状态未成功:', {
+        todoStatus: data.todo.todo_status,
+        expected: 2,
+      });
+    }
+  } else {
+    console.log('[Extractor] ⚠️ query-summary-and-note 未返回待办数据');
+  }
+
+  // 提取多模型 AI 纪要（DeepSeek / 模板 / 元宝）
+  // 注意：新版接口这些字段为包装结构，正文在 topic_summary，需先解包
+  const aiNoteFields: Array<{
+    source: SummaryWrapperData | Partial<SummaryDataBase> | null | undefined;
+    target: keyof Pick<
+      typeof result,
+      'deepseek_summary_data' | 'template_summary_data' | 'yuanbao_summary_data'
+    >;
+    label: string;
+  }> = [
+    { source: data.deepseek_summary, target: 'deepseek_summary_data', label: 'DeepSeek' },
+    { source: data.template_summary, target: 'template_summary_data', label: '模板' },
+    { source: data.yuanbao_summary, target: 'yuanbao_summary_data', label: '元宝' },
+  ];
+  for (const field of aiNoteFields) {
+    const unwrapped = unwrapSummary(field.source);
+    if (unwrapped) {
+      const ai = extractAISummary(unwrapped);
+      if (ai) {
+        result[field.target] = ai;
+        console.log('[Extractor] ✅ 从 query-summary-and-note 提取精要纪要:', {
+          model: field.label,
+          summaryStatus: ai.summary_status,
+          subPointsCount: ai.sub_points.length,
+          beginSummaryLength: ai.begin_summary.length,
+        });
+      }
+    }
   }
 
   // 提取官方模板纪要
@@ -1506,6 +1787,22 @@ export function extractFromQuerySummaryAndNote(
       status: ots?.status,
       infosCount: ots?.summary_infos?.length || 0,
     });
+  }
+
+  // 待办兜底：结构化 data.todo 未产出条目时，从官方模板纪要正文解析「待办事项」章节
+  // 优先级由 extractMeetingData 统一裁决（结构化存在时不使用兜底）
+  if (!result.todo_items || result.todo_items.length === 0) {
+    const fullMarkdown =
+      result.official_template_summary_data?.full_markdown || '';
+    if (fullMarkdown) {
+      const markdownTodos = extractTodosFromMarkdown(fullMarkdown);
+      if (markdownTodos.length > 0) {
+        result.todo_items_from_markdown = markdownTodos;
+        console.log('[Extractor] ✅ 从官方模板纪要正文兜底解析待办:', {
+          todoCount: markdownTodos.length,
+        });
+      }
+    }
   }
 
   return result;

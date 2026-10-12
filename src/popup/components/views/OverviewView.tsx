@@ -8,7 +8,9 @@ import {
   formatDateTime,
   formatDuration,
   formatNumber,
+  formatBytes,
 } from '../../utils/format';
+import type { RecordingInfo } from '../../../types/meeting';
 import styles from './OverviewView.module.css';
 
 export function OverviewView() {
@@ -53,18 +55,33 @@ export function OverviewView() {
     topic_summary_data,
     chapter_summary_data,
     speaker_summary_data,
+    creator,
+    share_info,
+    recording_info,
+    deepseek_summary_data,
+    chapters_source,
+    timeline_chapters,
   } = meetingData;
 
   // 计算统计数据
   const transcriptWordCount =
     transcript?.reduce((sum, item) => sum + item.text.length, 0) || 0;
   const participantsCount = participants?.length || 0;
-  const chaptersCount = chapters?.length || 0;
-  const todoCount = (todo_items?.length || 0) + (todo_list?.length || 0);
-  const topicsCount = smart_topics?.length || 0;
+  // 章节数量口径：仅统计真正的会议章节；timeline 为时间轴兜底，不计入章节统计
+  const hasRealChapters = !!chapters_source && chapters_source !== 'timeline';
+  const chaptersCount = hasRealChapters ? chapters?.length || 0 : 0;
+  const timelineCount =
+    chapters_source === 'timeline' ? timeline_chapters?.length || 0 : 0;
 
   // 检查新纪要数据是否可用
-  const hasTopicSummary = topic_summary_data?.summary_status === 2;
+  // 主题纪要：旧链路 topic_summary_data 优先，回退新版 query API 的 deepseek_summary（主题摘要）
+  const hasTopicSummary =
+    topic_summary_data?.summary_status === 2 ||
+    deepseek_summary_data?.summary_status === 2;
+  const topicSummarySource =
+    topic_summary_data?.summary_status === 2
+      ? topic_summary_data
+      : deepseek_summary_data;
   const hasChapterSummary = chapter_summary_data?.summary_status === 2;
   const hasSpeakerSummary = speaker_summary_data?.summary_status === 2;
 
@@ -94,8 +111,137 @@ export function OverviewView() {
               {metadata.duration ? formatDuration(metadata.duration) : '-'}
             </span>
           </div>
+          {metadata.meeting_code && (
+            <div className={styles.infoItem}>
+              <span className={styles.infoLabel}>会议号:</span>
+              <span className={styles.infoValue}>{metadata.meeting_code}</span>
+            </div>
+          )}
+          {creator && (creator.name || creator.app_id) && (
+            <div className={styles.infoItem}>
+              <span className={styles.infoLabel}>创建者:</span>
+              <span className={styles.infoValue}>
+                {creator.name || creator.app_id}
+              </span>
+            </div>
+          )}
         </div>
       </div>
+
+      {/* 录制信息 */}
+      {(recording_info ||
+        (share_info &&
+          (share_info.allow_download !== undefined ||
+            share_info.has_password !== undefined))) && (
+        <div className={styles.card}>
+          <h2 className={styles.cardTitle}>🎬 录制信息</h2>
+          <div className={styles.recordInfo}>
+            {recording_info?.cover_url && (
+              <div className={styles.coverWrap}>
+                <img
+                  className={styles.cover}
+                  src={recording_info.cover_url}
+                  alt={recording_info.name || '录制封面'}
+                  onError={(e) => {
+                    (e.target as HTMLImageElement).style.display = 'none';
+                  }}
+                />
+              </div>
+            )}
+            <div className={styles.recordDetails}>
+              {recording_info?.name && (
+                <div className={styles.recordItem}>
+                  <span className={styles.recordLabel}>录制名称:</span>
+                  <span className={styles.recordValue}>
+                    {recording_info.name}
+                  </span>
+                </div>
+              )}
+              {recording_info?.duration &&
+                Number(recording_info.duration) > 0 && (
+                  <div className={styles.recordItem}>
+                    <span className={styles.recordLabel}>录制时长:</span>
+                    <span className={styles.recordValue}>
+                      {formatDuration(Number(recording_info.duration))}
+                    </span>
+                  </div>
+                )}
+              {recording_info?.size &&
+                Number(recording_info.size) > 0 && (
+                  <div className={styles.recordItem}>
+                    <span className={styles.recordLabel}>录制大小:</span>
+                    <span className={styles.recordValue}>
+                      {formatBytes(recording_info.size)}
+                    </span>
+                  </div>
+                )}
+              {(() => {
+                const rec = recording_info as
+                  | (RecordingInfo & { view_counts?: number; download_counts?: number })
+                  | undefined;
+                const viewCount =
+                  rec?.view_count ?? rec?.view_counts ?? share_info?.total_view_count;
+                const downloadCount =
+                  rec?.download_count ??
+                  rec?.download_counts ??
+                  share_info?.total_download_count;
+                return (
+                  <>
+                    {typeof viewCount === 'number' &&
+                      !isNaN(viewCount) &&
+                      viewCount > 0 && (
+                        <div className={styles.recordItem}>
+                          <span className={styles.recordLabel}>观看次数:</span>
+                          <span className={styles.recordValue}>
+                            {formatNumber(viewCount)}
+                          </span>
+                        </div>
+                      )}
+                    {typeof downloadCount === 'number' &&
+                      !isNaN(downloadCount) &&
+                      downloadCount > 0 && (
+                        <div className={styles.recordItem}>
+                          <span className={styles.recordLabel}>下载次数:</span>
+                          <span className={styles.recordValue}>
+                            {formatNumber(downloadCount)}
+                          </span>
+                        </div>
+                      )}
+                  </>
+                );
+              })()}
+            </div>
+          </div>
+          {share_info &&
+            (share_info.allow_download !== undefined ||
+              share_info.has_password !== undefined) && (
+              <div className={styles.tagRow}>
+                {typeof share_info.allow_download === 'boolean' && (
+                  <span
+                    className={[
+                      styles.tag,
+                      share_info.allow_download
+                        ? styles.tagOk
+                        : styles.tagWarn,
+                    ].join(' ')}
+                  >
+                    {share_info.allow_download ? '允许下载' : '不允许下载'}
+                  </span>
+                )}
+                {typeof share_info.has_password === 'boolean' && (
+                  <span
+                    className={[
+                      styles.tag,
+                      share_info.has_password ? styles.tagWarn : styles.tagOk,
+                    ].join(' ')}
+                  >
+                    {share_info.has_password ? '需密码访问' : '无需密码'}
+                  </span>
+                )}
+              </div>
+            )}
+        </div>
+      )}
 
       {/* AI 纪要 */}
       {summary && (
@@ -124,23 +270,21 @@ export function OverviewView() {
             <div className={styles.statLabel}>章节数量</div>
           </div>
           <div className={styles.statItem}>
-            <div className={styles.statValue}>{topicsCount}</div>
-            <div className={styles.statLabel}>智能话题</div>
-          </div>
-          <div className={styles.statItem}>
-            <div className={styles.statValue}>{todoCount}</div>
-            <div className={styles.statLabel}>待办事项</div>
-          </div>
-          <div className={styles.statItem}>
             <div className={styles.statValue}>{transcript?.length || 0}</div>
             <div className={styles.statLabel}>转写段落</div>
           </div>
         </div>
+        {timelineCount > 0 && (
+          <div className={styles.timelineHint}>
+            ℹ️ 检测到 {timelineCount} 段时间轴事件（非会议章节，未计入章节数量）
+          </div>
+        )}
       </div>
 
-      {/* AI 纪要状态 */}
-      <div className={styles.card}>
-        <h2 className={styles.cardTitle}>🤖 AI 纪要状态</h2>
+      {/* AI 纪要状态（仅当存在已生成的纪要时显示，避免新版页面恒为「待生成」） */}
+      {(hasTopicSummary || hasChapterSummary || hasSpeakerSummary) && (
+        <div className={styles.card}>
+          <h2 className={styles.cardTitle}>🤖 AI 纪要状态</h2>
         <div className={styles.summaryStatus}>
           <div className={styles.statusItem}>
             <span className={styles.statusIcon}>
@@ -151,6 +295,29 @@ export function OverviewView() {
               {hasTopicSummary ? '已生成' : '待生成'}
             </span>
           </div>
+          {hasTopicSummary && topicSummarySource && (
+            <div className={styles.topicSummaryBlock}>
+              {topicSummarySource.begin_summary && (
+                <p className={styles.topicSummaryText}>
+                  {topicSummarySource.begin_summary}
+                </p>
+              )}
+              {(topicSummarySource.sub_points || []).slice(0, 5).map((point, i) => (
+                <div key={i} className={styles.subPointItem}>
+                  <div className={styles.subPointTitle}>
+                    {point.sub_point_title}
+                  </div>
+                  {(point.sub_point_vec_items || []).length > 0 && (
+                    <ul className={styles.subPointList}>
+                      {(point.sub_point_vec_items || []).slice(0, 3).map((item, j) => (
+                        <li key={j}>{item.point}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
           <div className={styles.statusItem}>
             <span className={styles.statusIcon}>
               {hasChapterSummary ? '✅' : '⏳'}
@@ -174,7 +341,21 @@ export function OverviewView() {
             </span>
           </div>
         </div>
-      </div>
+        </div>
+        )}
+
+      {/* 智能话题/待办引导提示（页面无数据入口时） */}
+      {(!smart_topics || smart_topics.length === 0) && (
+        <div className={styles.hintBox}>
+          ⚠️ 智能话题数据需要页面发起请求才能获取：请先在腾讯会议记录页打开「智能话题」标签，再回到本插件刷新查看。
+        </div>
+      )}
+      {(!todo_items || todo_items.length === 0) &&
+        (!todo_list || todo_list.length === 0) && (
+          <div className={styles.hintBox}>
+            💡 待办事项可能尚未生成，或在腾讯会议页面查看。
+          </div>
+        )}
 
       {/* 智能话题预览 */}
       {smart_topics && smart_topics.length > 0 && (

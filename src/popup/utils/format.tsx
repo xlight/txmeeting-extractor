@@ -63,6 +63,24 @@ export function formatNumber(num: number): string {
 }
 
 /**
+ * 格式化字节数为易读大小（如 "147.56 MB"）；无效值返回空字符串
+ */
+export function formatBytes(bytes: number | string | undefined | null): string {
+  if (bytes === undefined || bytes === null || bytes === '') return '';
+  const num = typeof bytes === 'string' ? parseFloat(bytes) : bytes;
+  if (isNaN(num) || num < 0) return '';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let value = num;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex++;
+  }
+  const precision = unitIndex === 0 ? 0 : 2;
+  return value.toFixed(precision) + ' ' + units[unitIndex];
+}
+
+/**
  * 格式化时间（毫秒）为 MM:SS 或 HH:MM:SS 格式
  */
 export function formatTime(milliseconds: number | undefined | null): string {

@@ -20,11 +20,12 @@ import {
   Area,
 } from 'recharts';
 import { useMeetingData } from '../../contexts/MeetingDataContext';
-import { formatDuration, formatPercentage } from '../../utils/format';
+import { formatDuration, formatPercentage, formatTime } from '../../utils/format';
 import type {
   TopicInfo,
   ParticipantSpeakingTime,
   ChapterInfo,
+  Chapter,
 } from '../../../types/meeting';
 import styles from './ChaptersView.module.css';
 
@@ -52,11 +53,15 @@ export function ChaptersView() {
     chapters: [],
   };
 
+  // 时间轴事件（query-timeline，新版页面稳定可得，标注为非章节）
+  const timelineChapters = meetingData?.timeline_chapters || [];
+
   // 检查数据可用性
   const hasTopics = statistics.topics.length > 0;
   const hasParticipants = statistics.participants.length > 0;
   const hasChapters = statistics.chapters.length > 0;
-  const hasAnyData = hasTopics || hasParticipants || hasChapters;
+  const hasTimeline = timelineChapters.length > 0;
+  const hasAnyData = hasTopics || hasParticipants || hasChapters || hasTimeline;
 
   // 生成导航项
   const navItems = useMemo(() => {
@@ -66,8 +71,10 @@ export function ChaptersView() {
       items.push({ id: 'participants', label: '参会人员发言', icon: '👥' });
     if (hasChapters)
       items.push({ id: 'chapters', label: '会议章节', icon: '📑' });
+    if (hasTimeline)
+      items.push({ id: 'timeline', label: '时间轴', icon: '⏱️' });
     return items;
-  }, [hasTopics, hasParticipants, hasChapters]);
+  }, [hasTopics, hasParticipants, hasChapters, hasTimeline]);
 
   // 滚动到指定锚点
   const scrollToSection = useCallback((sectionId: string) => {
@@ -98,7 +105,10 @@ export function ChaptersView() {
     return (
       <div className={styles.emptyState}>
         <p>暂无统计数据</p>
-        <p className={styles.emptyHint}>请等待会议数据加载完成</p>
+        <p className={styles.emptyHint}>
+          智能话题 / 发言时长 / 智能章节需要腾讯会议页面生成对应数据，
+          新版记录页未提供时无法获取；请在页面生成后重试
+        </p>
       </div>
     );
   }
@@ -176,7 +186,62 @@ export function ChaptersView() {
             </div>
           </div>
         )}
+
+        {/* 时间轴（新版页面稳定可得，标注为非章节） */}
+        {hasTimeline && (
+          <div id="timeline" className={styles.section}>
+            <div className={styles.sectionHeader}>
+              <span className={styles.sectionIcon}>⏱️</span>
+              <h3 className={styles.sectionTitle}>
+                时间轴 ({timelineChapters.length}) · 非章节
+              </h3>
+            </div>
+            <div className={styles.sectionContent}>
+              <TimelineList events={timelineChapters} />
+            </div>
+          </div>
+        )}
       </div>
+    </div>
+  );
+}
+
+// ==================== 时间轴列表（query-timeline 事件） ====================
+
+interface TimelineListProps {
+  events: Chapter[];
+}
+
+function TimelineList({ events }: TimelineListProps) {
+  const sorted = [...events].sort((a, b) => a.start_time - b.start_time);
+
+  return (
+    <div className={styles.timelineList}>
+      {sorted.map((event, index) => {
+        const hasEnd =
+          event.end_time !== undefined && event.end_time > 0;
+        const duration =
+          hasEnd && event.start_time > 0
+            ? Math.max(0, event.end_time - event.start_time)
+            : undefined;
+        return (
+          <div key={event.id || index} className={styles.timelineItem}>
+            <div className={styles.timelineMarker}></div>
+            <div className={styles.timelineBody}>
+              <div className={styles.timelineTime}>
+                {formatTime(event.start_time)}
+                {hasEnd && duration !== undefined
+                  ? ' → ' + formatTime(event.end_time) + '（' + formatDuration(duration) + '）'
+                  : ''}
+              </div>
+              <div className={styles.timelineTitle}>{event.title}</div>
+              {event.summary && event.summary !== event.title && (
+                <div className={styles.timelineSummary}>{event.summary}</div>
+              )}
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }

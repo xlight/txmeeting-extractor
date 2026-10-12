@@ -23,3 +23,9 @@ Thumbs.db
 *.zip
 *.crx
 *.pem
+
+# 本地测试临时目录（CDP 抓包/样本）
+_explore/
+
+# 构建生成的版本文件
+public/version.json

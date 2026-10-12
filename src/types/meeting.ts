@@ -361,6 +361,56 @@ export interface RecordingFile {
   quality?: string; // 质量：hd/sd
 }
 
+// ==================== 录制元数据展示类型 ====================
+
+/**
+ * 共享待办数据（get-mul-summary-and-todo 与 query-summary-and-note 共用结构）
+ */
+export interface TodoData {
+  todo_list?: Array<{
+    todo_id?: string;
+    todo_name?: string;
+    todo_time?: string;
+    background?: string;
+    persons?: string[];
+    engine_type?: number;
+    sort_by?: number;
+  }>;
+  todo_status?: number; // 0=生成中, 1=失败, 2=成功
+}
+
+/**
+ * 创建者信息（来自 common-record-info 的 record_creator）
+ */
+export interface MeetingCreator {
+  uid?: string; // 创建者 UID
+  name?: string; // 创建者名称（昵称/姓名优先，兜底 AppID/UID）
+  app_id?: string; // 创建者 AppID
+}
+
+/**
+ * 新版 query API 的 AI 纪要包装结构
+ * 正文位于 topic_summary，元信息（状态/模板）在包装层
+ */
+export interface SummaryWrapperData extends Partial<SummaryDataBase> {
+  topic_summary?: Partial<SummaryDataBase>;
+  data_type?: number;
+  summary_template_id?: string;
+  summary_template_title?: string;
+  remaining_time?: string;
+}
+
+/**
+ * 分享与下载权限信息（来自 common-record-info）
+ */
+export interface ShareInfo {
+  allow_download?: boolean; // 是否允许下载
+  sharing_state?: number | string; // 分享状态
+  has_password?: boolean; // 是否需要分享密码
+  total_view_count?: number; // 总观看次数
+  total_download_count?: number; // 总下载次数
+}
+
 // ==================== UI 展示类型 ====================
 
 /**
@@ -423,6 +473,7 @@ export interface MeetingData {
   highlights?: Highlight[];
   keywords?: string[]; // 关键词
   chapters?: Chapter[]; // 章节（简化版）
+  chapters_source?: 'chapter_details' | 'minutes' | 'timeline'; // 章节来源（timeline 为时间轴兜底，不计入章节统计）
   recording_info?: RecordingInfo; // 录制详细信息
 
   // 新增字段（来自新 API）
@@ -449,6 +500,10 @@ export interface MeetingData {
 
   // 新增字段（UI 展示用统计数据）
   statistics?: MeetingStatistics; // 会议统计数据（智能话题、参会人员发言、章节）
+
+  // 新增字段（录制元数据展示，来自 common-record-info）
+  creator?: MeetingCreator; // 创建者信息
+  share_info?: ShareInfo; // 分享与下载权限
 
   // 新增字段（来自 query-summary-and-note 和 query-timeline 新版 API）
   official_template_summary_data?: OfficialTemplateSummaryData; // 官方模板纪要（Markdown 格式）
@@ -531,9 +586,15 @@ export interface CommonRecordInfoResponse {
     record_creator?: {
       creator_uid?: string;
       creator_name?: string;
+      creator_appId?: string;
       creator_nick_name?: string;
       creator_corp_name?: string;
+      creator_name_v2?: string;
     };
+    allow_download?: boolean; // 是否允许下载
+    sharing_state?: string | number; // 分享状态
+    pwd?: string; // 访问密码（分享密码）
+    sharing_pwd?: string; // 分享密码
     share_id?: string;
     [key: string]: unknown;
   };
@@ -644,19 +705,8 @@ export interface GetMulSummaryAndTodoResponse {
     qw_summary?: Partial<SummaryDataBase>;
     // 元宝纪要
     yuanbao_summary?: Partial<SummaryDataBase>;
-    // 待办事项 (仅在 summary_type=4 时返回)
-    todo?: {
-      todo_list?: Array<{
-        todo_id?: string;
-        todo_name?: string;
-        todo_time?: string;
-        background?: string;
-        persons?: string[];
-        engine_type?: number;
-        sort_by?: number;
-      }>;
-      todo_status?: number;
-    };
+    // 待办事项 (仅在 summary_type=4 时返回；结构见 TodoData)
+    todo?: TodoData | null;
     // 旧格式待办列表（保留兼容性）
     todo_list?: Array<{
       todo_id?: string;
@@ -739,9 +789,9 @@ export interface QuerySummaryAndNoteResponse {
   data?: {
     summary_version?: number; // 纪要版本号
     is_audio_detect_complete?: boolean;
-    deepseek_summary?: unknown; // 与旧版结构相同，复用现有提取
-    todo?: unknown; // 与旧版结构相同
-    template_summary?: unknown; // 与旧版结构相同
+    deepseek_summary?: SummaryWrapperData | null; // 包装结构（正文在 topic_summary）
+    todo?: TodoData | null; // 与旧版结构相同
+    template_summary?: SummaryWrapperData | null; // 包装结构（正文在 topic_summary）
     official_template_summary?: {
       summary_template_id: string;
       summary_template_title: string; // 如 "智能总结"
@@ -756,7 +806,7 @@ export interface QuerySummaryAndNoteResponse {
       lang: string;
     };
     user_note_info?: unknown[];
-    yuanbao_summary?: unknown;
+    yuanbao_summary?: SummaryWrapperData | null; // 包装结构（正文在 topic_summary）
   };
   nonce?: string;
   timestamp?: number;

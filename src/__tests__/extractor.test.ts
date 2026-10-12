@@ -13,6 +13,7 @@ import {
   extractFromMultiRecordFile,
   extractFromQuerySummaryAndNote,
   extractFromQueryTimeline,
+  extractTodosFromMarkdown,
 } from '../utils/extractor';
 import { formatDuration } from '../utils/format';
 import {
@@ -91,8 +92,8 @@ describe('Extractor Utility Functions', () => {
 
       const result = extractFromMinutesDetail(mockResponse);
 
-      expect(result.transcript).toHaveLength(1);
-      expect(result.transcript[0]).toEqual({
+      expect(result.transcript!).toHaveLength(1);
+      expect(result.transcript![0]).toEqual({
         pid: '1',
         start_time: 1000,
         end_time: 2000,
@@ -215,6 +216,71 @@ describe('Extractor Utility Functions', () => {
 
       const result = extractFromCommonRecordInfo(mockResponse);
       expect(result).toEqual({});
+    });
+    it('should extract creator and share info from common record info', () => {
+      const mockResponse: CommonRecordInfoResponse = {
+        code: 0,
+        data: {
+          pk_meeting_info_id: 'pk1',
+          meeting_info: {
+            meeting_id: 'm1',
+            subject: '5YiY',
+            start_time: '1786602658000',
+            end_time: '1786610755000',
+            meeting_code: '309625855',
+          },
+          recordings: [
+            {
+              id: 'rec123',
+              sharing_id: 'sh1',
+              name: '录制1',
+              start_time: '1786602660959',
+              end_time: '1786610755648',
+              duration: '8090720',
+              size: '154731313',
+              state: 3,
+              view_count: 7,
+              download_count: 0,
+            },
+          ],
+          record_creator: {
+            creator_uid: 'uid1',
+            creator_name: '刘振江',
+            creator_appId: '200000001',
+          },
+          allow_download: false,
+          sharing_state: '1',
+          pwd: '',
+          total_view_counts: '0',
+          total_download_counts: '0',
+        },
+      };
+      const result = extractFromCommonRecordInfo(mockResponse);
+      expect(result.creator).toEqual({ uid: 'uid1', name: '刘振江', app_id: '200000001' });
+      expect(result.share_info).toEqual({
+        allow_download: false,
+        sharing_state: '1',
+        has_password: false,
+        total_view_count: 0,
+        total_download_count: 0,
+      });
+    });
+
+    it('should fallback creator name and detect password from share info', () => {
+      const mockResponse: CommonRecordInfoResponse = {
+        code: 0,
+        data: {
+          pk_meeting_info_id: 'pk2',
+          meeting_info: { meeting_id: 'm2', subject: 'aGVsbG8=', meeting_code: '309625855', start_time: '0', end_time: '0' },
+          record_creator: { creator_name: '', creator_nick_name: '昵称', creator_appId: 'app1' },
+          sharing_pwd: '123456',
+          allow_download: true,
+        },
+      };
+      const result = extractFromCommonRecordInfo(mockResponse);
+      expect(result.creator!.name).toBe('昵称');
+      expect(result.share_info!.has_password).toBe(true);
+      expect(result.share_info!.allow_download).toBe(true);
     });
   });
 
@@ -531,7 +597,7 @@ describe('Extractor Utility Functions', () => {
               model_status: 1,
             },
           },
-        } as GetMulSummaryAndTodoResponse,
+        } as unknown as GetMulSummaryAndTodoResponse,
         chapterSummary: {
           code: 0,
           data: {
@@ -550,7 +616,7 @@ describe('Extractor Utility Functions', () => {
               model_status: 1,
             },
           },
-        } as GetMulSummaryAndTodoResponse,
+        } as unknown as GetMulSummaryAndTodoResponse,
         speakerSummary: {
           code: 0,
           data: {
@@ -806,6 +872,216 @@ describe('Extractor Utility Functions', () => {
       const result = extractFromQuerySummaryAndNote(mockResponse);
       expect(result).toEqual({});
     });
+    it('should extract todo items from new query API when status is 2', () => {
+      const mockResponse: QuerySummaryAndNoteResponse = {
+        code: 0,
+        data: {
+          summary_version: 4,
+          todo: {
+            todo_status: 2,
+            todo_list: [
+              {
+                todo_id: 't1',
+                todo_name: '跟进需求',
+                todo_time: '00:10:00',
+                background: '背景',
+                persons: ['张三'],
+                engine_type: 1,
+                sort_by: 0,
+              },
+              { todo_id: '', todo_name: '缺少ID的待办' },
+            ],
+          },
+        },
+      };
+      const result = extractFromQuerySummaryAndNote(mockResponse);
+      expect(result.todo_items).toBeDefined();
+      expect(result.todo_items!).toHaveLength(1);
+      expect(result.todo_items![0]).toEqual({
+        todo_id: 't1',
+        todo_name: '跟进需求',
+        todo_time: '00:10:00',
+        background: '背景',
+        persons: ['张三'],
+        engine_type: 1,
+        sort_by: 0,
+      });
+    });
+
+    it('should not extract todo when status is not 2', () => {
+      const mockResponse: QuerySummaryAndNoteResponse = {
+        code: 0,
+        data: {
+          todo: {
+            todo_status: 0,
+            todo_list: [{ todo_id: 't1', todo_name: '生成中' }],
+          },
+        },
+      };
+      const result = extractFromQuerySummaryAndNote(mockResponse);
+      expect(result.todo_items).toBeUndefined();
+    });
+
+    it('should extract deepseek/template/yuanbao summaries from new query API', () => {
+      const mockResponse: QuerySummaryAndNoteResponse = {
+        code: 0,
+        data: {
+          deepseek_summary: {
+            begin_summary: 'DeepSeek 开场',
+            sub_points: [
+              { sub_point_title: '要点', sub_point_vec_items: [{ point: '内容', refs: [] }] },
+            ],
+            summary_status: 2,
+            lang: 'default',
+          },
+          template_summary: {
+            begin_summary: '模板纪要开场',
+            summary_status: 2,
+            lang: 'default',
+          },
+          yuanbao_summary: null,
+        },
+      };
+      const result = extractFromQuerySummaryAndNote(mockResponse);
+      expect(result.deepseek_summary_data).toBeDefined();
+      expect(result.deepseek_summary_data!.begin_summary).toBe('DeepSeek 开场');
+      expect(result.template_summary_data).toBeDefined();
+      expect(result.template_summary_data!.summary_status).toBe(2);
+      expect(result.yuanbao_summary_data).toBeUndefined();
+    });
+
+    it('should unwrap topic_summary wrapper in deepseek_summary (real sample structure)', () => {
+      const mockResponse: QuerySummaryAndNoteResponse = {
+        code: 0,
+        data: {
+          deepseek_summary: {
+            data_type: 1,
+            summary_status: 2,
+            summary_template_id: '8',
+            summary_template_title: '主题摘要',
+            lang: 'default',
+            model_status: 0,
+            custom_summary: '',
+            orig_custom_summary: '<p>富文本总结</p>',
+            topic_summary: {
+              begin_summary: '这是一场关于开源技术贡献与模型开发的线上会议。',
+              sub_points: [
+                { sub_point_title: '新人介绍', sub_point_vec_items: [{ point: '介绍内容', refs: [] }] },
+                { sub_point_title: '项目介绍', sub_point_vec_items: [{ point: '项目内容', refs: [] }] },
+              ],
+              end_summary: '',
+            },
+          },
+        },
+      };
+      const result = extractFromQuerySummaryAndNote(mockResponse);
+      expect(result.deepseek_summary_data).toBeDefined();
+      expect(result.deepseek_summary_data!.begin_summary).toBe(
+        '这是一场关于开源技术贡献与模型开发的线上会议。'
+      );
+      expect(result.deepseek_summary_data!.sub_points).toHaveLength(2);
+      expect(result.deepseek_summary_data!.summary_status).toBe(2);
+      expect(result.deepseek_summary_data!.orig_custom_summary).toBe('<p>富文本总结</p>');
+    });
+
+    it('should keep direct (non-wrapped) summary structure compatible', () => {
+      const mockResponse: QuerySummaryAndNoteResponse = {
+        code: 0,
+        data: {
+          template_summary: {
+            begin_summary: '直接结构开场',
+            sub_points: [],
+            summary_status: 2,
+            lang: 'default',
+          },
+        },
+      };
+      const result = extractFromQuerySummaryAndNote(mockResponse);
+      expect(result.template_summary_data).toBeDefined();
+      expect(result.template_summary_data!.begin_summary).toBe('直接结构开场');
+    });
+
+    it('should fallback to wrapper custom text when topic_summary has no content', () => {
+      const mockResponse: QuerySummaryAndNoteResponse = {
+        code: 0,
+        data: {
+          yuanbao_summary: {
+            summary_status: 2,
+            custom_summary: '包装层富文本',
+            topic_summary: { begin_summary: '', sub_points: [], end_summary: '' },
+          },
+        },
+      };
+      const result = extractFromQuerySummaryAndNote(mockResponse);
+      expect(result.yuanbao_summary_data).toBeDefined();
+      expect(result.yuanbao_summary_data!.custom_summary).toBe('包装层富文本');
+      expect(result.yuanbao_summary_data!.begin_summary).toBe('');
+    });
+  });
+
+  describe('extractTodosFromMarkdown', () => {
+    const markdown = [
+      '### 三、技术讨论',
+      '',
+      '- 讨论了 NPU 适配问题。',
+      '',
+      '### 四、待办事项',
+      '',
+      '- 发送5月23日线下活动邀请邮件并准备奖品及路费报销。 **@傅炜** **@李家乐**',
+      '',
+      '- 跟进PR #1327（AReaL 2.0）的Review与合并，并修改Code Owner。 **@李家乐** **@傅炜**',
+      '',
+      '- 协调华为团队（小杰）Review NPU相关的PR。 **@张勇**',
+      '',
+      '## 附录',
+      '',
+      '- 这条不应被当作待办。',
+    ].join('\n');
+
+    it('should parse todo items from the 待办事项 section with persons', () => {
+      const items = extractTodosFromMarkdown(markdown);
+      expect(items).toHaveLength(3);
+      expect(items[0].todo_name).toBe(
+        '发送5月23日线下活动邀请邮件并准备奖品及路费报销。'
+      );
+      expect(items[0].persons).toEqual(['傅炜', '李家乐']);
+      expect(items[1].todo_id).toBe('md-todo-2');
+      expect(items[2].persons).toEqual(['张勇']);
+    });
+
+    it('should stop at the next heading (section boundary)', () => {
+      const items = extractTodosFromMarkdown(markdown);
+      expect(items.some((t) => t.todo_name.includes('这条不应被当作待办'))).toBe(
+        false
+      );
+    });
+
+    it('should return empty when no 待办事项 section exists', () => {
+      expect(extractTodosFromMarkdown('### 一、项目进展\n\n- 内容')).toEqual([]);
+      expect(extractTodosFromMarkdown('')).toEqual([]);
+    });
+
+    it('should keep english names with spaces and stop chinese names at body text', () => {
+      const md = [
+        '### 待办事项',
+        '',
+        '- 在白盒测试中增加Memory Leak相关指标的观测。 @Rongzhi Gu',
+        '',
+        '- @张三 负责跟进该事项',
+        '',
+        '- 普通条目没有 at 人名',
+      ].join('\n');
+      const items = extractTodosFromMarkdown(md);
+      expect(items).toHaveLength(3);
+      expect(items[0].persons).toEqual(['Rongzhi Gu']);
+      expect(items[0].todo_name).toBe(
+        '在白盒测试中增加Memory Leak相关指标的观测。'
+      );
+      expect(items[1].persons).toEqual(['张三']);
+      expect(items[1].todo_name).toBe('负责跟进该事项');
+      expect(items[2].persons).toEqual([]);
+      expect(items[2].todo_name).toBe('普通条目没有 at 人名');
+    });
   });
 
   describe('extractFromQueryTimeline', () => {
@@ -985,6 +1261,198 @@ describe('Extractor Utility Functions', () => {
       // 章节数据应该使用 timeline_chapters（因为没有其他章节来源）
       expect(result!.chapters).toHaveLength(2);
       expect(result!.chapters![0].id).toBe('RT1');
+    });
+
+    it('should concat todo items from old and new chains without overwrite', () => {
+      const mockMinutesDetail: MinutesDetailResponse = {
+        code: 0,
+        minutes: {
+          lang: 'zh-CN',
+          paragraphs: [],
+          keywords: [],
+          summary: '测试总结',
+        },
+        more: false,
+      };
+      const oldMul: GetMulSummaryAndTodoResponse = {
+        code: 0,
+        data: {
+          todo: {
+            todo_status: 2,
+            todo_list: [{ todo_id: 'old1', todo_name: '旧链路待办' }],
+          },
+        },
+      };
+      const newQSN: QuerySummaryAndNoteResponse = {
+        code: 0,
+        data: {
+          todo: {
+            todo_status: 2,
+            todo_list: [{ todo_id: 'new1', todo_name: '新链路待办' }],
+          },
+        },
+      };
+
+      const result = extractMeetingData({
+        minutesDetail: mockMinutesDetail,
+        mulSummaryAndTodo: { speakerSummary: oldMul },
+        querySummaryAndNote: newQSN,
+      });
+
+      expect(result).not.toBeNull();
+      expect(result!.todo_items).toHaveLength(2);
+      expect(result!.todo_items!.map((t) => t.todo_id).sort()).toEqual([
+        'new1',
+        'old1',
+      ]);
+    });
+
+    it('should mark chapters_source as timeline when only query-timeline provides chapters', () => {
+      const mockMinutesDetail: MinutesDetailResponse = {
+        code: 0,
+        minutes: {
+          lang: 'zh-CN',
+          paragraphs: [],
+          keywords: ['测试关键词'],
+          summary: '',
+        },
+        more: false,
+      };
+      const mockQueryTimeline: QueryTimelineResponse = {
+        code: 0,
+        data: {
+          timeline_info: {
+            timeline_infos: [
+              { id: 'RT1', content: '时间轴事件', ori_content: '', start_time: 10 },
+            ],
+            status: 2,
+            lang: 'default',
+          },
+        },
+      };
+
+      const result = extractMeetingData({
+        minutesDetail: mockMinutesDetail,
+        queryTimeline: mockQueryTimeline,
+      });
+
+      expect(result).not.toBeNull();
+      expect(result!.chapters_source).toBe('timeline');
+      expect(result!.chapters).toHaveLength(1);
+      expect(result!.timeline_chapters).toHaveLength(1);
+    });
+
+    it('should prefer chapter_details and mark chapters_source accordingly', () => {
+      const mockMinutesDetail: MinutesDetailResponse = {
+        code: 0,
+        minutes: {
+          lang: 'zh-CN',
+          paragraphs: [],
+          keywords: ['测试关键词'],
+          summary: '',
+        },
+        more: false,
+      };
+      const mockChapter: GetChapterResponse = {
+        code: 0,
+        data: {
+          chapter_list: [
+            {
+              chapter_id: 'c1',
+              title: '章节一',
+              start_time: 0,
+              end_time: 1000,
+              summary: '章节摘要',
+              chapter_type: 0,
+            },
+          ],
+          chapter_status: 2,
+        },
+      };
+      const mockQueryTimeline: QueryTimelineResponse = {
+        code: 0,
+        data: {
+          timeline_info: {
+            timeline_infos: [
+              { id: 'RT1', content: '时间轴事件', ori_content: '', start_time: 10 },
+            ],
+            status: 2,
+            lang: 'default',
+          },
+        },
+      };
+
+      const result = extractMeetingData({
+        minutesDetail: mockMinutesDetail,
+        chapter: mockChapter,
+        queryTimeline: mockQueryTimeline,
+      });
+
+      expect(result).not.toBeNull();
+      expect(result!.chapters_source).toBe('chapter_details');
+      expect(result!.chapters).toHaveLength(1);
+      expect(result!.chapters![0].id).toBe('c1');
+    });
+
+    it('should fallback to markdown todos only when structured todos are absent', () => {
+      const mockMinutesDetail: MinutesDetailResponse = {
+        code: 0,
+        minutes: {
+          lang: 'zh-CN',
+          paragraphs: [],
+          keywords: ['测试关键词'],
+          summary: '',
+        },
+        more: false,
+      };
+      const officialTemplate = {
+        summary_template_id: '1',
+        summary_template_title: '智能总结',
+        summary_infos: [
+          {
+            summary_id: 'S1',
+            content: '### 四、待办事项\n\n- 任务甲 **@张三**',
+            ori_content: '',
+            time_list: [],
+            type: 0,
+          },
+        ],
+        status: 2,
+        lang: 'default',
+      };
+
+      // 仅 markdown 兜底：结构化 data.todo 为 null
+      const onlyMarkdown: QuerySummaryAndNoteResponse = {
+        code: 0,
+        data: { todo: null, official_template_summary: officialTemplate },
+      };
+      const r1 = extractMeetingData({
+        minutesDetail: mockMinutesDetail,
+        querySummaryAndNote: onlyMarkdown,
+      });
+      expect(r1).not.toBeNull();
+      expect(r1!.todo_items).toHaveLength(1);
+      expect(r1!.todo_items![0].todo_name).toBe('任务甲');
+      expect(r1!.todo_items![0].persons).toEqual(['张三']);
+
+      // 结构化存在时：不使用 markdown 兜底，避免重复
+      const withStructured: QuerySummaryAndNoteResponse = {
+        code: 0,
+        data: {
+          todo: {
+            todo_status: 2,
+            todo_list: [{ todo_id: 't1', todo_name: '结构化待办' }],
+          },
+          official_template_summary: officialTemplate,
+        },
+      };
+      const r2 = extractMeetingData({
+        minutesDetail: mockMinutesDetail,
+        querySummaryAndNote: withStructured,
+      });
+      expect(r2).not.toBeNull();
+      expect(r2!.todo_items).toHaveLength(1);
+      expect(r2!.todo_items![0].todo_name).toBe('结构化待办');
     });
   });
 });
