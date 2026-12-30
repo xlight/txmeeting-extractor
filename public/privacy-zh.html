@@ -3,54 +3,37 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>腾讯会议信息提取器 - 隐私政策</title>
+    <title>腾讯会议记录提取器 - 隐私政策</title>
     <style>
       body {
-        font-family:
-          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
-          'Helvetica Neue', Arial, sans-serif;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
         line-height: 1.6;
         color: #333;
         max-width: 800px;
         margin: 0 auto;
         padding: 2rem;
       }
-      h1 {
-        border-bottom: 1px solid #eaecef;
-        padding-bottom: 0.5rem;
-      }
-      h2 {
-        margin-top: 1.5rem;
-      }
-      .lang-switch {
-        text-align: right;
-        margin-bottom: 1rem;
-      }
-      .lang-switch a {
-        color: #0366d6;
-        text-decoration: none;
-      }
-      .lang-switch a:hover {
-        text-decoration: underline;
-      }
+      h1 { border-bottom: 1px solid #eaecef; padding-bottom: 0.5rem; }
+      h2 { margin-top: 1.5rem; }
+      .lang-switch { text-align: right; margin-bottom: 1rem; }
+      .lang-switch a { color: #0366d6; text-decoration: none; }
+      .lang-switch a:hover { text-decoration: underline; }
     </style>
   </head>
   <body>
-    <div class="lang-switch">
-      <a href="privacy-en.html">English Version</a>
-    </div>
+    <div class="lang-switch"><a href="privacy-en.html">English Version</a></div>
 
-    <h1>腾讯会议信息提取器 隐私政策</h1>
+    <h1>腾讯会议记录提取器 隐私政策</h1>
 
     <h2>数据收集</h2>
-    <p>
-      本扩展仅在本地存储用户设置和提取的会议信息，不会上传任何数据到服务器。
-    </p>
+    <p>本扩展仅在本地存储用户设置和提取的会议信息，不会上传任何数据到服务器。</p>
 
     <h2>数据使用</h2>
     <ul>
       <li>使用 Chrome Storage API 存储用户偏好设置</li>
       <li>提取的会议信息仅保存在本地，用户可随时导出或删除</li>
+      <li>提取的富文本（HTML）与 Markdown 在渲染前会在本地进行消毒；不加载远程代码，不发起任何第三方网络请求</li>
+      <li>版本信息从扩展内置的 version.json 读取，不请求远端接口</li>
     </ul>
 
     <h2>数据安全</h2>
@@ -61,21 +44,15 @@
     </ul>
 
     <h2>用户权利</h2>
-    <p>用户可随时通过以下方式删除数据：</p>
+    <p>用户可随时通过以下方式删除数据（当前扩展未提供设置页面）：</p>
     <ol>
-      <li>在扩展设置中清除数据</li>
-      <li>在浏览器设置中清除扩展数据</li>
+      <li>在浏览器扩展管理页（chrome://extensions/）中找到本扩展，清除扩展数据或移除扩展</li>
+      <li>卸载扩展会同时删除本地缓存数据</li>
     </ol>
 
     <h2>联系方式</h2>
-    <p>
-      如有问题，请通过
-      <a href="https://github.com/xlight/txmeeting-extractor/issues"
-        >GitHub Issues</a
-      >
-      提交反馈。
-    </p>
+    <p>如有问题，请通过 <a href="mailto:xbluelight@gmail.com">xbluelight@gmail.com</a> 或 <a href="https://github.com/xlight/txmeeting-extractor/issues">GitHub Issues</a> 联系我们。</p>
 
-    <p><em>最后更新日期：2026-03-14</em></p>
+    <p><em>最后更新日期：2026-12-30</em></p>
   </body>
 </html>

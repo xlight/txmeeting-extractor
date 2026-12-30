@@ -1,0 +1,10 @@
+{
+  "extensionName": {
+    "message": "Tencent Meeting Extractor",
+    "description": "Extension name"
+  },
+  "extensionDescription": {
+    "message": "Extract meeting minutes, transcripts, and participant info from Tencent Meeting cloud recordings and export to Markdown.",
+    "description": "Extension description"
+  }
+}

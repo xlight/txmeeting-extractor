@@ -19,14 +19,11 @@ const buildTimestamp = now
   .replace(/\..+/, '') // 移除毫秒和时区
   .slice(0, 12); // 取前12位：YYYYMMDDHHMM
 
-// 从时间戳生成构建编号（取后6位作为第四个版本数字）
-const buildNumber = parseInt(buildTimestamp.slice(-6), 10);
-
-// Chrome扩展版本号必须是1-4个点分隔的整数，每个0-65536
-// 格式：主版本.次版本.修订版本.构建编号
+// Chrome 扩展版本号必须为 1-4 段整数、每段 0-65535；
+// 商店发布版本由 package.json 的 X.Y.Z 决定，构建时间戳只写入 version_name，
+// 不再拼接可能超出范围的 6 位构建号。
 const originalVersion = manifestData.version;
-const versionParts = originalVersion.split('.').map(Number);
-const chromeVersion = `${versionParts[0] || 1}.${versionParts[1] || 0}.${versionParts[2] || 0}.${buildNumber}`;
+const chromeVersion = originalVersion;
 
 // 详细的版本名称（用于显示）
 const detailedVersion = `${originalVersion}-build.${buildTimestamp}`;

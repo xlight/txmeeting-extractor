@@ -1,4 +1,4 @@
-# Tencent Meeting Extractor | 腾讯会议信息提取器
+# Tencent Meeting Extractor | 腾讯会议记录提取器
 
 > 一键提取腾讯会议云录屏的完整会议信息，支持 AI 总结、转写、纪要、统计等多维度数据导出
 

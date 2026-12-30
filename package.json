@@ -12,7 +12,9 @@
     "build": "node scripts/generate-icons.mjs && vite build && node scripts/post-build.mjs",
     "type-check": "tsc --noEmit",
     "generate-icons": "node scripts/generate-icons.mjs",
-    "package": "pnpm run build && bash scripts/package.sh",
+    "package": "pnpm run build && bash scripts/package.sh && pnpm run verify:store",
+    "verify:store": "node scripts/verify-store.mjs",
+  "screenshots": "node scripts/make-store-screenshots.mjs",
     "test": "jest",
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage"
@@ -36,6 +38,7 @@
     "@typescript-eslint/eslint-plugin": "^8.79.0",
     "@typescript-eslint/parser": "^8.79.0",
     "@vitejs/plugin-react": "^6.4.0",
+    "crx3": "^2.0.0",
     "eslint": "^9.39.5",
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-react": "^7.37.5",

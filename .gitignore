@@ -23,6 +23,8 @@ Thumbs.db
 *.zip
 *.crx
 *.pem
+release/
+.keys/
 
 # 本地测试临时目录（CDP 抓包/样本）
 _explore/

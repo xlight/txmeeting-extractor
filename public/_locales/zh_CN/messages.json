@@ -1,0 +1,10 @@
+{
+  "extensionName": {
+    "message": "腾讯会议记录提取器",
+    "description": "扩展名称"
+  },
+  "extensionDescription": {
+    "message": "从腾讯会议云录屏页面提取会议信息并导出为 Markdown 格式",
+    "description": "扩展描述"
+  }
+}
