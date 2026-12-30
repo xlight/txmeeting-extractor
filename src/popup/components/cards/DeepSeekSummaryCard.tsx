@@ -4,6 +4,7 @@
 
 import React, { useCallback, useMemo } from 'react';
 import { DeepSeekSummaryData } from '../../../types/meeting';
+import { sanitizeHtml } from '../../utils/sanitize';
 import styles from './Card.module.css';
 
 interface DeepSeekSummaryCardProps {
@@ -80,7 +81,7 @@ export const DeepSeekSummaryCard = React.memo<DeepSeekSummaryCardProps>(
               <h3 className={styles.sectionTitle}>自定义纪要</h3>
               <div
                 className={styles.htmlContent}
-                dangerouslySetInnerHTML={{ __html: data.custom_summary }}
+                dangerouslySetInnerHTML={{ __html: sanitizeHtml(data.custom_summary) }}
               />
             </div>
           ) : null}

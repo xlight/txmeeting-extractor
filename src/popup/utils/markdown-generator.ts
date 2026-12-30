@@ -4,6 +4,8 @@
 
 import type { MeetingData } from '../../types/meeting';
 import { formatTimestamp } from '../../utils/extractor';
+import { buildChapterInfos } from '../../utils/chapter-stats';
+import { officialTemplateSummaryToMarkdown } from './markdown';
 
 /**
  * Strip HTML tags and convert to plain text
@@ -126,8 +128,52 @@ export function generateMarkdownMinutes(meetingData: MeetingData): string {
     meetingData.official_template_summary_data.status === 2
   ) {
     minutes += `## ${meetingData.official_template_summary_data.summary_template_title || '智能总结'}\n\n`;
+    const officialMarkdown = officialTemplateSummaryToMarkdown(
+      meetingData.official_template_summary_data
+    );
     minutes +=
-      meetingData.official_template_summary_data.full_markdown + '\n\n';
+      officialMarkdown.replace(/^#\s[^\n]*\n+/, '').trim() + '\n\n';
+  }
+
+  // 图文总结（新版 API，结构化 JSON，转为标题 + 列表）
+  if (
+    meetingData.graphic_template_summary_data &&
+    meetingData.graphic_template_summary_data.status === 2 &&
+    (meetingData.graphic_template_summary_data.components.length > 0 ||
+      meetingData.graphic_template_summary_data.raw_text)
+  ) {
+    const g = meetingData.graphic_template_summary_data;
+    minutes += `## ${g.summary_template_title || '图文总结'}\n\n`;
+    if (g.theme) minutes += `**主题**：${g.theme}\n\n`;
+    if (g.description) minutes += `**摘要**：${g.description}\n\n`;
+    if (g.speaker) minutes += `**发言人**：${g.speaker}\n\n`;
+    if (g.components.length > 0) {
+      g.components.forEach((component) => {
+        minutes += `### ${component.position_id}. ${component.title || '内容'}\n\n`;
+        if (component.type === 'todos' && component.items && component.items.length > 0) {
+          component.items.forEach((it) => {
+            const owners = it.owners.length > 0 ? ` @${it.owners.join('、')}` : '';
+            minutes += `- ${it.task}${owners}\n`;
+          });
+          minutes += '\n';
+        } else if (component.type === 'columns' && component.columns && component.columns.length > 0) {
+          component.columns.forEach((col) => {
+            if (col.sub_title) minutes += `#### ${col.sub_title}\n\n`;
+            col.items.forEach((item) => {
+              minutes += `- ${item}\n`;
+            });
+            minutes += '\n';
+          });
+        } else {
+          (component.content || []).forEach((item) => {
+            minutes += `- ${item}\n`;
+          });
+          minutes += '\n';
+        }
+      });
+    } else if (g.raw_text) {
+      minutes += g.raw_text + '\n\n';
+    }
   }
 
   // 主题纪要（新增）
@@ -206,74 +252,17 @@ export function generateMarkdownMinutes(meetingData: MeetingData): string {
     }
   }
 
-  // 模板纪要
+  // 模板纪要（2026-12：Markdown 载荷）
   if (
     meetingData.template_summary_data &&
-    meetingData.template_summary_data.summary_status === 2
+    meetingData.template_summary_data.summary_status === 2 &&
+    meetingData.template_summary_data.summary
   ) {
     minutes += `## 📝 模板纪要\n\n`;
-
-    if (meetingData.template_summary_data.custom_summary) {
-      minutes += `### 自定义纪要\n\n`;
-      minutes +=
-        stripHtml(meetingData.template_summary_data.custom_summary) + '\n\n';
+    if (meetingData.template_summary_data.summary_template_title) {
+      minutes += `> 模板：${meetingData.template_summary_data.summary_template_title}\n\n`;
     }
-
-    if (meetingData.template_summary_data.begin_summary) {
-      minutes += `### 开场总结\n\n${meetingData.template_summary_data.begin_summary}\n\n`;
-    }
-
-    if (meetingData.template_summary_data.sub_points?.length > 0) {
-      minutes += `### 核心要点\n\n`;
-      meetingData.template_summary_data.sub_points.forEach((point, index) => {
-        minutes += `#### ${index + 1}. ${point.sub_point_title || '无标题'}\n\n`;
-        if (point.sub_point_vec_items?.length > 0) {
-          point.sub_point_vec_items.forEach((item) => {
-            minutes += `- ${item.point}\n`;
-          });
-          minutes += `\n`;
-        }
-      });
-    }
-
-    if (meetingData.template_summary_data.end_summary) {
-      minutes += `### 结束总结\n\n${meetingData.template_summary_data.end_summary}\n\n`;
-    }
-  }
-
-  // 纪要偏好设置（混元）
-  if (
-    meetingData.summary_preferences &&
-    meetingData.summary_preferences.summary_status === 2
-  ) {
-    minutes += `## ⚙️ 纪要偏好设置\n\n`;
-
-    if (meetingData.summary_preferences.custom_summary) {
-      minutes += `### 自定义纪要\n\n`;
-      minutes +=
-        stripHtml(meetingData.summary_preferences.custom_summary) + '\n\n';
-    }
-
-    if (meetingData.summary_preferences.begin_summary) {
-      minutes += `### 开场总结\n\n${meetingData.summary_preferences.begin_summary}\n\n`;
-    }
-
-    if (meetingData.summary_preferences.sub_points?.length > 0) {
-      minutes += `### 核心要点\n\n`;
-      meetingData.summary_preferences.sub_points.forEach((point, index) => {
-        minutes += `#### ${index + 1}. ${point.sub_point_title || '无标题'}\n\n`;
-        if (point.sub_point_vec_items?.length > 0) {
-          point.sub_point_vec_items.forEach((item) => {
-            minutes += `- ${item.point}\n`;
-          });
-          minutes += `\n`;
-        }
-      });
-    }
-
-    if (meetingData.summary_preferences.end_summary) {
-      minutes += `### 结束总结\n\n${meetingData.summary_preferences.end_summary}\n\n`;
-    }
+    minutes += meetingData.template_summary_data.summary + '\n\n';
   }
 
   // DSV3 纪要
@@ -345,39 +334,17 @@ export function generateMarkdownMinutes(meetingData: MeetingData): string {
     }
   }
 
-  // 元宝纪要
+  // 元宝纪要（2026-12：Markdown 载荷）
   if (
     meetingData.yuanbao_summary_data &&
-    meetingData.yuanbao_summary_data.summary_status === 2
+    meetingData.yuanbao_summary_data.summary_status === 2 &&
+    meetingData.yuanbao_summary_data.summary
   ) {
     minutes += `## 💰 元宝智能纪要\n\n`;
-
-    if (meetingData.yuanbao_summary_data.custom_summary) {
-      minutes += `### 自定义纪要\n\n`;
-      minutes +=
-        stripHtml(meetingData.yuanbao_summary_data.custom_summary) + '\n\n';
+    if (meetingData.yuanbao_summary_data.model_version) {
+      minutes += `> 模型版本：v${meetingData.yuanbao_summary_data.model_version}\n\n`;
     }
-
-    if (meetingData.yuanbao_summary_data.begin_summary) {
-      minutes += `### 开场总结\n\n${meetingData.yuanbao_summary_data.begin_summary}\n\n`;
-    }
-
-    if (meetingData.yuanbao_summary_data.sub_points?.length > 0) {
-      minutes += `### 核心要点\n\n`;
-      meetingData.yuanbao_summary_data.sub_points.forEach((point, index) => {
-        minutes += `#### ${index + 1}. ${point.sub_point_title || '无标题'}\n\n`;
-        if (point.sub_point_vec_items?.length > 0) {
-          point.sub_point_vec_items.forEach((item) => {
-            minutes += `- ${item.point}\n`;
-          });
-          minutes += `\n`;
-        }
-      });
-    }
-
-    if (meetingData.yuanbao_summary_data.end_summary) {
-      minutes += `### 结束总结\n\n${meetingData.yuanbao_summary_data.end_summary}\n\n`;
-    }
+    minutes += meetingData.yuanbao_summary_data.summary + '\n\n';
   }
 
   // 分章节纪要（新增）
@@ -493,25 +460,17 @@ export function generateMarkdownMinutes(meetingData: MeetingData): string {
   // 章节内容
   if (meetingData.chapters && meetingData.chapters.length > 0) {
     minutes += `## 会议章节\n\n`;
-    const meetingDuration = meetingData.metadata?.duration || 0;
-    const chapters = meetingData.chapters;
-    chapters.forEach((chapter, index) => {
-      minutes += `### ${index + 1}. ${chapter.title}\n\n`;
+    // 起止时间统一由 buildChapterInfos 派生，与统计视图/旧缓存回退共用同一实现
+    const chapterInfos = buildChapterInfos(meetingData.chapters, {
+      meetingDuration: meetingData.metadata?.duration || 0,
+      chapterDetails: meetingData.chapter_details,
+    });
+    chapterInfos.forEach((chapter, index) => {
+      minutes += `### ${index + 1}. ${escapeMarkdownHeading(chapter.title)}\n\n`;
       if (chapter.summary) {
         minutes += `${chapter.summary}\n\n`;
       }
-      // 当 end_time 无效时，用下一个章节的 start_time 或会议总时长推算
-      const hasValidEndTime =
-        chapter.end_time !== undefined &&
-        chapter.end_time !== null &&
-        !isNaN(chapter.end_time) &&
-        chapter.end_time > 0;
-      const endTime = hasValidEndTime
-        ? chapter.end_time
-        : index < chapters.length - 1
-          ? chapters[index + 1].start_time
-          : meetingDuration;
-      minutes += `*${formatTime(chapter.start_time)} - ${formatTime(endTime)}*\n\n`;
+      minutes += `*${formatTime(chapter.startTime)} - ${formatTime(chapter.endTime)}*\n\n`;
     });
   }
 
@@ -564,7 +523,30 @@ export function generateMarkdownMinutes(meetingData: MeetingData): string {
 /**
  * 转义Markdown特殊字符
  */
+/**
+ * 把任意文本安全地放入 Markdown ATX 标题（如 `### N. ${title}`）。
+ *
+ * 只做两件事，故意不做全量转义：
+ *   1. 单行化：去除所有换行类字符（\r、\n、\u2028、\u2029、\x85、\v），
+ *      否则标题内容可以「另起一行」伪造后续结构；
+ *   2. 仅转义行首的 ATX 触发条件 `#{1,6}` 且其后跟空白（CommonMark 要求 `#` 后有空格），
+ *      防止内容自己变成更高/更低层级标题。标题内部的 `*强调*`、`_` 等保持原样。
+ *
+ * 章节 title 可能来自用户转写内容（时间轴兜底章节取前 30 字），因此必须经过此函数。
+ */
+export function escapeMarkdownHeading(text: string): string {
+  const singleLine = text
+    .replace(/[\r\n\u2028\u2029\x85\v]+/g, ' ')
+    .trim();
+  return singleLine.replace(/^(#{1,6})(?=\s)/, '\\$1');
+}
+
+/**
+ * 转义Markdown特殊字符
+ */
 export function escapeMarkdown(text: string): string {
+  // 注意：这是「全量转义」，会把 *强调* 等正常行内标记变成可见符号；
+  // 章节标题等「只需防止伪造结构」的场景请用下方 escapeMarkdownHeading。
   // 反转义HTML实体（因为extractor中已经转义过了）
   const unescaped = text
     .replace(/&lt;/g, '<')

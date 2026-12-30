@@ -24,6 +24,7 @@ import {
   extractParticipantSpeakingTimes,
   extractChapterInfos,
 } from '../utils/extractor';
+import { buildChapterInfos } from '../utils/chapter-stats';
 import { identifyAPIType } from './api-types';
 import {
   currentMeetingContext,
@@ -35,6 +36,106 @@ import {
   extractMeetingIdsFromResponseBody,
 } from './id-extraction';
 
+// ==================== 分页响应合并（2026-12） ====================
+
+/**
+ * 请求级去重：记录已处理过的 (record_id, page, page_size)
+ * 页面重复请求同一页时直接跳过，避免重复解析
+ */
+const processedTimeLinePages = new Set<string>();
+
+/**
+ * 重置请求级去重记录（切换会议/测试时调用）
+ */
+export function resetTimeLinePageTracker(): void {
+  processedTimeLinePages.clear();
+}
+
+/**
+ * 泛型分页合并：按业务主键去重，重复键 Keep Latest（后到覆盖）
+ * @param existing - 已合并的记录
+ * @param incoming - 新一页的记录
+ * @param keyOf - 记录主键函数
+ * @returns 合并后的记录（保持原有顺序，新记录追加；覆盖项原位更新）
+ */
+export function mergePage<T>(existing: T[], incoming: T[], keyOf: (item: T) => string): T[] {
+  const index = new Map<string, number>();
+  existing.forEach((item, i) => {
+    const key = keyOf(item);
+    if (!index.has(key)) index.set(key, i);
+  });
+  const result = [...existing];
+  for (const item of incoming) {
+    const key = keyOf(item);
+    const at = index.get(key);
+    if (at === undefined) {
+      index.set(key, result.length);
+      result.push(item);
+    } else {
+      result[at] = item; // Keep Latest
+    }
+  }
+  return result;
+}
+
+/**
+ * 合并 get-time-line 分页响应
+ * 官方前端按 page/page_size=50 循环拉取直至 timelines.length >= total_count
+ * @param existing - 缓存中的上一份响应（可能已含多页）
+ * @param incoming - 新到达的一页
+ * @returns 合并后的响应；重复页返回 undefined（调用方跳过）
+ */
+export function mergeTimeLineResponse(
+  existing: GetTimeLineResponse | undefined,
+  incoming: GetTimeLineResponse
+): GetTimeLineResponse | undefined {
+  const data = incoming.data;
+  if (!data || !Array.isArray(data.timelines)) {
+    return incoming;
+  }
+  const recordId = data.timelines[0]?.record_id || '';
+  const pageKey = `${recordId}:${data.page ?? 1}:${data.page_size ?? 50}`;
+  if (processedTimeLinePages.has(pageKey)) {
+    console.log('[TXMeeting Background] ⏭️ get-time-line 重复页，跳过:', pageKey);
+    return undefined;
+  }
+  processedTimeLinePages.add(pageKey);
+
+  if (!existing || !existing.data?.timelines) {
+    return incoming;
+  }
+  // 登记已有响应的页键，保证其再次到达时也能被识别为重复页
+  if (existing.data.page !== undefined) {
+    processedTimeLinePages.add(
+      `${existing.data.timelines[0]?.record_id || ''}:${existing.data.page}:${existing.data.page_size ?? 50}`
+    );
+  }
+  const merged = mergePage(
+    existing.data.timelines,
+    data.timelines,
+    (t) => `${t.record_id || ''}:${t.user_id || ''}`
+  );
+  const totalCount = Math.max(
+    parseNumberForMerge(existing.data.total_count),
+    parseNumberForMerge(data.total_count),
+    merged.length
+  );
+  return {
+    ...incoming,
+    data: {
+      ...incoming.data,
+      timelines: merged,
+      total_count: totalCount,
+    },
+  };
+}
+
+/** 分页合并用：安全解析数字，失败返回 0 */
+function parseNumberForMerge(value: unknown): number {
+  const n = typeof value === 'number' ? value : parseFloat(String(value ?? ''));
+  return isNaN(n) || n < 0 ? 0 : n;
+}
+
 // 临时缓存：存储同一会议的多个API响应
 export const apiResponseCache: Map<
   string,
@@ -43,7 +144,7 @@ export const apiResponseCache: Map<
     commonRecordInfo?: CommonRecordInfoResponse;
     fullSummary?: GetFullSummaryResponse;
     chapter?: GetChapterResponse;
-    timeLine?: GetTimeLineResponse;
+    timeLine?: GetTimeLineResponse; // 已合并全部分页
     // 支持多个 summary_type 的 get-mul-summary-and-todo 响应
     mulSummaryAndTodo?: {
       topicSummary?: GetMulSummaryAndTodoResponse; // summary_type=8
@@ -120,8 +221,9 @@ export async function handleAPIResponse(payload: {
       shareId: requestBodyMeetingIds.shareId || urlMeetingIds.shareId,
     };
 
-    // 更新全局会议上下文（如果有新信息）
-    updateMeetingContext(extractedIds);
+    // 更新全局会议上下文（如果有新信息）；新会话时需清理该会议的内存缓存，
+    // 否则 Service Worker 存活期间再次访问同一会议会追加到旧缓存（段落重复、分页页键被误判为重复）
+    const isNewSession = updateMeetingContext(extractedIds);
 
     // 构建缓存键（优先使用组合键）
     let meetingKey: string | undefined;
@@ -151,6 +253,11 @@ export async function handleAPIResponse(payload: {
 
     // 保存缓存键到上下文
     currentMeetingContext.cacheKey = meetingKey;
+    if (isNewSession) {
+      apiResponseCache.delete(meetingKey);
+      resetTimeLinePageTracker();
+      console.log('[TXMeeting Background] 🧹 新会话：已清理该会议的内存缓存与分页去重记录');
+    }
 
     console.log('[TXMeeting Background] 🔑 使用会议标识:', meetingKey);
     console.log('[TXMeeting Background] 📌 当前上下文:', {
@@ -263,8 +370,18 @@ export async function handleAPIResponse(payload: {
       cache.chapter = payload.data as GetChapterResponse;
       console.log('[TXMeeting Background] ✅ 已存储 get-chapter 响应');
     } else if (apiType === 'get-time-line') {
-      cache.timeLine = payload.data as GetTimeLineResponse;
-      console.log('[TXMeeting Background] ✅ 已存储 get-time-line 响应');
+      // 2026-12：get-time-line 为分页接口（page/page_size=50/total_count），需合并多页
+      const merged = mergeTimeLineResponse(
+        cache.timeLine,
+        payload.data as GetTimeLineResponse
+      );
+      if (merged) {
+        cache.timeLine = merged;
+        console.log(
+          '[TXMeeting Background] ✅ 已合并 get-time-line 响应:',
+          `已收 ${merged.data?.timelines?.length ?? 0} / 总数 ${merged.data?.total_count ?? '?'}`
+        );
+      }
     } else if (apiType === 'get-mul-summary-and-todo') {
       // 从请求体中提取 summary_type
       const summaryType = payload.requestBody?.summary_type;
@@ -344,11 +461,11 @@ export async function handleAPIResponse(payload: {
         console.log('    - yuanbao_summary:', !!response.data?.yuanbao_summary);
 
         // 存储主题纪要及所有AI模型纪要（如果存在）
+        // 注意：summary_preferences 仅为 { hunyuan } 元信息，不作为判据
         if (
           response.data?.topic_summary ||
           response.data?.deepseek_summary ||
           response.data?.template_summary ||
-          response.data?.summary_preferences ||
           response.data?.dsv3_summary ||
           response.data?.qw_summary ||
           response.data?.yuanbao_summary
@@ -589,49 +706,14 @@ export async function handleAPIResponse(payload: {
       }
     }
 
-    // 提取会议章节（仅使用真正的会议章节；timeline 是时间轴兜底，不计入章节统计）
-    // 统计口径见 openspec change fix-new-ui-extraction-gaps 的 statistics-display 规格
-    if (
-      meetingData.chapters &&
-      meetingData.chapters.length > 0 &&
-      meetingData.chapters_source !== 'timeline'
-    ) {
-      // 已有真正的章节数据（来自 chapter_details 或 minutes.chapters）
-      const meetingDuration = meetingData.metadata?.duration || 0;
-      // 先按 start_time 排序，确保章节顺序正确
-      const sortedChapters = [...meetingData.chapters].sort(
-        (a, b) => a.start_time - b.start_time
-      );
-      statistics.chapters = sortedChapters
-        .map((ch, index) => {
-          // 当 end_time 无效时，用下一个章节的 start_time 或会议总时长计算
-          const hasValidEndTime =
-            ch.end_time !== undefined &&
-            ch.end_time !== null &&
-            !isNaN(ch.end_time) &&
-            ch.end_time > 0;
-          const endTime = hasValidEndTime
-            ? ch.end_time
-            : index < sortedChapters.length - 1
-              ? sortedChapters[index + 1].start_time
-              : meetingDuration;
-          const duration = Math.max(0, endTime - ch.start_time);
-          const percentage =
-            meetingDuration > 0
-              ? (duration / meetingDuration) * 100
-              : 0;
-          return {
-            id: ch.id,
-            title: ch.title,
-            startTime: ch.start_time,
-            coverUrl: undefined,
-            summary: ch.summary,
-            duration,
-            percentage,
-            endTime,
-          };
-        })
-        .filter((ch) => ch.startTime >= 0);
+    // 提取会议章节：真实章节优先；无真实章节时 timeline_chapters 也可作为章节统计
+    if (meetingData.chapters && meetingData.chapters.length > 0) {
+      // 章节数据（来自 chapter_details / minutes.chapters / query-timeline 兜底）
+      // 派生逻辑统一在 buildChapterInfos，与视图回退、导出共用同一实现
+      statistics.chapters = buildChapterInfos(meetingData.chapters, {
+        meetingDuration: meetingData.metadata?.duration || 0,
+        chapterDetails: meetingData.chapter_details,
+      });
       console.log(
         '[TXMeeting Background] ✅ 会议章节提取完成（来自已提取数据）:',
         statistics.chapters.length

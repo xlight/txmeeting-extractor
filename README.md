@@ -70,9 +70,19 @@ Chrome 浏览器扩展插件，用于从腾讯会议云录屏界面自动提取�
 
 ### 安装方法
 
+#### 环境要求
+
+| 工具 | 版本 | 说明 |
+| ---- | ---- | ---- |
+| Node.js | `^20.19.0 || >=22.12.0` | Vite 7/8 的硬性要求；本机默认 v16 会导致 `pnpm run build` 报 `crypto.getRandomValues is not a function`。推荐 `nvm use`（仓库含 `.nvmrc`，固定为 22） |
+| pnpm | `>=9` | 仓库使用 `pnpm-lock.yaml`（lockfileVersion 9.0） |
+
 #### 方式一：从源码构建（开发者）
 
 ```bash
+# 0. 切换 Node 版本（nvm 用户）
+nvm use          # 读取 .nvmrc → Node 22
+
 # 1. 克隆仓库
 git clone https://github.com/xlight/txmeeting-extractor.git
 cd txmeeting-extractor
@@ -228,13 +238,13 @@ Popup 请求数据时从 storage 读取
 - `/wemeet-tapi/v2/meetlog/public/record-detail/get-full-summary` - 完整总结
 - `/wemeet-tapi/v2/meetlog/public/record-detail/get-mul-summary-and-todo` - 多段总结和待办
 - `/wemeet-tapi/v2/meetlog/public/record-detail/get-smart-topic` - 智能话题
-- `/wemeet-tapi/v2/meetlog/public/record-detail/get-time-line` - 参会人员发言时长
+- `/wemeet-tapi/v2/meetlog/public/record-detail/get-time-line` - 参会人员发言时长（分页：`page`/`page_size=50`/`total_count`，插件自动合并多页）
 - `/wemeet-tapi/v2/meetlog/public/record-detail/get-chapter` - 会议章节
 
 **核心数据端点（版本2页面）：**
 
-- `/wemeet-tapi/v2/meetlog/public/record-detail/query-summary-and-note` - 官方模板纪要（LLM Markdown）
-- `/wemeet-tapi/v2/meetlog/public/record-detail/query-timeline` - 叙事性时间轴事件
+- `/wemeet-tapi/v2/meetlog/public/record-detail/query-summary-and-note` - 官方模板纪要（LLM Markdown）+ 图文总结（`graphic_template_summary`，结构化 JSON）
+- `/wemeet-tapi/v2/meetlog/public/record-detail/query-timeline` - 叙事性时间轴事件（2026-12：端点仍可用，官方前端已不再调用，作为兜底保留）
 - `/wemeet-tapi/v2/meetlog/public/record-detail/get-multi-record-timeline` - 多录制时间轴
 - `/wemeet-tapi/v2/meetlog/public/record-detail/get-multi-record-info` - 多录制基本信息
 
@@ -323,6 +333,52 @@ pnpm run generate-icons
 5. 开启 Pull Request
 
 ## 更新日志
+
+### v1.6.1 (2026-12-30)
+
+- 时间轴事件在缺少真实会议章节时作为章节统计与展示（概览「章节数量」与统计视图「会议章节」计入；时间轴作为章节来源时标注「来自时间轴」并避免重复区块）
+- 旧缓存兼容：升级前已缓存的会议无需重新提取，概览与统计视图会按章节数据自动回退显示；Markdown 导出的「会议章节」与统计视图使用同一套时间计算
+- 导出的章节标题会做单行化与标题标记转义，避免来自转写内容的标题撑破文档结构
+
+### v1.6.0 (2026-12-29)
+
+**概览与纪要提取修复（基于真实样本 2GYWkLpP5e 回归验证）**
+
+- 概览「章节数量」统一取 `statistics.chapters`，与统计视图一致；修复智能话题预览占比二次 ×100 放大；话题/待办引导提示仅在真实无数据时显示
+- 纪要：提取 `official_template_summary.summary_infos[].replaces`，支持图片（`loadingImage`）与内嵌图文总结（`loadingGraphic`），智能总结按原顺序渲染正文、图片与内嵌图文
+- 图文总结完整支持 9 种块（highlight/columns/single_column/todos/timeline/outline/steps/metric_cards/table），卡片与 Markdown 导出均覆盖
+- 待办兜底：图文 `todos` 块与正文待办合并去重（规范化文本 + 字符 bigram 贪心匹配）
+- Markdown 导出：默认不写入远程签名图片链接（输出占位说明），可显式开启 `includeSignedUrls`；表格单元格转义管道符与换行
+- 新增依赖 `remark-gfm` 以支持正文 GFM 渲染
+- 内置真实样本回归测试覆盖 replaces、9 种块、待办合并与导出
+### v1.5.0 (2026-12-29)
+
+**跟随腾讯会议官方页面 2026-12 更新（基于官方前端 bundle 解析 + 公开样本真实 API 响应回归验证）**
+
+修正
+
+- 智能话题占比：`get-smart-topic` 的 `percentage` 实为 0~1 小数，现按"同批之和"自动判定量纲并归一化为百分数；修复饼图标签全部不显示、tooltip 显示「0.32%」的问题
+- 会议章节：`get-chapter` 的 `start_time` 为字符串且不含 `end_time`/`summary`，类型与解析已对齐；新增章节封面（`cover_url`）展示
+- 模板纪要 / 元宝纪要：官方已改为 Markdown 载荷（`summary` 字段），改为 Markdown 渲染卡片，修复内容为空；兼容旧结构回退
+- 移除「纪要偏好」卡片：`summary_preferences` 实为 `{ hunyuan }` 默认类型元信息，不是纪要内容
+- 参会人发言统计：`get-time-line` 已分页（`page/page_size=50/total_count`），后台按 `(record_id, user_id)` 合并多页并去重，参会人 >50 时不再丢数据
+- 待办名称剥离 `**加粗**` 等 Markdown 标记，按 `sort_by` 排序
+- 修复仅有章节数据时整体提取被拒的既有问题
+
+新增
+
+- **图文总结**（`graphic_template_summary`）：解析结构化 JSON（主题/摘要/发言人 + highlight/columns/single_column/todos 组件），新增卡片、快速导航与 Markdown 导出
+- 官方模板纪要透传 `spkn_meta`（发言人映射）、`has_graphic_summary`、`split_version`
+- **安全加固**：所有 `custom_summary` HTML 渲染前经 `sanitizeHtml` 白名单消毒（剥离事件属性、`javascript:` 协议、script/iframe/img 等危险标签）
+- 建模 `get-mul-summary-and-todo` 新字段：`default_show_summary_type`、`dsv3_chapter_summary`、`dsv3_speak_summary`、`qw_todo`、`todo.draft_todo/custom_todo`；`get-smart-topic.model_status=2` 视为无法生成
+- 43 个真实样本回归测试（样本脱敏存于 `openspec/specs/api-responses/sync-2026-12/`）
+
+官方链路事实（本次核实）
+
+- 页面已迁移 Next.js（`app/shares/page`，`window.version=1.2.1`）；`common-record-info` 由 SSR `serverData` 注入
+- `summary_type` 枚举不变：0=全部 / 1=章节 / 2=主题 / 4=发言人 / 8=DeepSeek
+- `query-timeline` 端点仍可用但官方前端已不再调用；`/webtapi/` 实测 404，拦截范围 `/wemeet-tapi/` + `/wemeet-cloudrecording-webapi/` 仍然正确
+- 所有 `wemeet-tapi` 请求统一附带 `support_ai_pro:1`
 
 ### v1.3.0 (2026-03-14)
 

@@ -12,11 +12,11 @@ import {
   TodoCard,
   DeepSeekSummaryCard,
   TemplateSummaryCard,
-  SummaryPreferencesCard,
   DSV3SummaryCard,
   QWSummaryCard,
   YuanbaoSummaryCard,
   OfficialTemplateSummaryCard,
+  GraphicSummaryCard,
 } from '../cards';
 import { Toast } from '../common/Toast';
 import { useToast } from '../../hooks/useToast';
@@ -40,11 +40,11 @@ export function SummaryView() {
     todo_items,
     deepseek_summary_data,
     template_summary_data,
-    summary_preferences,
     dsv3_summary_data,
     qw_summary_data,
     yuanbao_summary_data,
     official_template_summary_data,
+    graphic_template_summary_data,
   } = meetingData || {};
 
   // 检查数据可用性
@@ -63,18 +63,32 @@ export function SummaryView() {
   const hasTodos = todo_items && todo_items.length > 0;
   const hasDeepSeekSummary =
     deepseek_summary_data && deepseek_summary_data.summary_status === 2;
-  const hasTemplateSummary =
-    template_summary_data && template_summary_data.summary_status === 2;
-  const hasSummaryPreferences =
-    summary_preferences && summary_preferences.summary_status === 2;
+  // 模板/元宝纪要：Markdown 载荷，状态成功且正文非空才展示
+  // 兼容旧缓存：无 summary 但有旧结构字段（begin_summary/sub_points）时同样展示（卡片内回退转换）
+  const hasLegacySummaryBody = (d: any): boolean =>
+    !!(d && (d.begin_summary || d.end_summary || (d.sub_points && d.sub_points.length > 0)));
+  const hasTemplateSummary = !!(
+    template_summary_data &&
+    template_summary_data.summary_status === 2 &&
+    (template_summary_data.summary || hasLegacySummaryBody(template_summary_data))
+  );
   const hasDSV3Summary =
     dsv3_summary_data && dsv3_summary_data.summary_status === 2;
   const hasQWSummary = qw_summary_data && qw_summary_data.summary_status === 2;
-  const hasYuanbaoSummary =
-    yuanbao_summary_data && yuanbao_summary_data.summary_status === 2;
+  const hasYuanbaoSummary = !!(
+    yuanbao_summary_data &&
+    yuanbao_summary_data.summary_status === 2 &&
+    (yuanbao_summary_data.summary || hasLegacySummaryBody(yuanbao_summary_data))
+  );
   const hasOfficialTemplateSummary =
     official_template_summary_data &&
     official_template_summary_data.status === 2;
+  const hasGraphicSummary = !!(
+    graphic_template_summary_data &&
+    graphic_template_summary_data.status === 2 &&
+    (graphic_template_summary_data.components.length > 0 ||
+      graphic_template_summary_data.raw_text)
+  );
 
   const hasAnyData =
     hasTopicSummary ||
@@ -83,11 +97,11 @@ export function SummaryView() {
     hasTodos ||
     hasDeepSeekSummary ||
     hasTemplateSummary ||
-    hasSummaryPreferences ||
     hasDSV3Summary ||
     hasQWSummary ||
     hasYuanbaoSummary ||
-    hasOfficialTemplateSummary;
+    hasOfficialTemplateSummary ||
+    hasGraphicSummary;
 
   // 生成完整的 Markdown 纪要
   const completeMarkdown = useMemo(() => {
@@ -97,7 +111,8 @@ export function SummaryView() {
       hasChapterSummary ? chapter_summary_data : undefined,
       hasSpeakerSummary ? speaker_summary_data : undefined,
       hasTodos ? todo_items : undefined,
-      hasOfficialTemplateSummary ? official_template_summary_data : undefined
+      hasOfficialTemplateSummary ? official_template_summary_data : undefined,
+      hasGraphicSummary ? graphic_template_summary_data : undefined
     );
   }, [
     meetingData,
@@ -106,11 +121,13 @@ export function SummaryView() {
     hasSpeakerSummary,
     hasTodos,
     hasOfficialTemplateSummary,
+    hasGraphicSummary,
     topic_summary_data,
     chapter_summary_data,
     speaker_summary_data,
     todo_items,
     official_template_summary_data,
+    graphic_template_summary_data,
   ]);
 
   // 复制全部纪要
@@ -137,14 +154,14 @@ export function SummaryView() {
     const items = [];
     if (hasOfficialTemplateSummary)
       items.push({ id: 'official-template', label: '智能总结', icon: '📝' });
+    if (hasGraphicSummary)
+      items.push({ id: 'graphic-summary', label: '图文总结', icon: '🎨' });
     if (hasDeepSeekSummary && !deepSeekAsTopicSummary)
       items.push({ id: 'deepseek', label: 'DeepSeek纪要', icon: '🤖' });
     if (hasTopicSummary)
       items.push({ id: 'topic', label: '主题纪要', icon: '💡' });
     if (hasTemplateSummary)
       items.push({ id: 'template', label: '模板纪要', icon: '📝' });
-    if (hasSummaryPreferences)
-      items.push({ id: 'preferences', label: '纪要偏好', icon: '⚙️' });
     if (hasDSV3Summary)
       items.push({ id: 'dsv3', label: 'DSV3纪要', icon: '🔷' });
     if (hasQWSummary) items.push({ id: 'qw', label: 'QW纪要', icon: '🔶' });
@@ -161,13 +178,13 @@ export function SummaryView() {
     hasDeepSeekSummary,
     hasTopicSummary,
     hasTemplateSummary,
-    hasSummaryPreferences,
     hasDSV3Summary,
     hasQWSummary,
     hasYuanbaoSummary,
     hasChapterSummary,
     hasSpeakerSummary,
     hasTodos,
+    hasGraphicSummary,
   ]);
 
   // 滚动到指定锚点（必须在 early return 之前）
@@ -256,6 +273,16 @@ export function SummaryView() {
           </div>
         )}
 
+        {/* 优先级0.5: 图文总结（新版 API，结构化 JSON） */}
+        {hasGraphicSummary && graphic_template_summary_data && (
+          <div id="graphic-summary" className={styles.cardSection}>
+            <GraphicSummaryCard
+              data={graphic_template_summary_data}
+              onCopy={() => handleCardCopy('图文总结')}
+            />
+          </div>
+        )}
+
         {/* 优先级1: DeepSeek纪要（若已被「主题纪要」展示则不再重复） */}
         {hasDeepSeekSummary && !deepSeekAsTopicSummary && (
           <div id="deepseek" className={styles.cardSection}>
@@ -282,16 +309,6 @@ export function SummaryView() {
             <TemplateSummaryCard
               data={template_summary_data}
               onCopy={() => handleCardCopy('模板纪要')}
-            />
-          </div>
-        )}
-
-        {/* 优先级4: 纪要偏好设置 */}
-        {hasSummaryPreferences && (
-          <div id="preferences" className={styles.cardSection}>
-            <SummaryPreferencesCard
-              data={summary_preferences}
-              onCopy={() => handleCardCopy('纪要偏好')}
             />
           </div>
         )}

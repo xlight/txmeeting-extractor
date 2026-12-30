@@ -22,7 +22,8 @@ export function updateMeetingContext(extractedIds: {
   meetingId?: string;
   recordingId?: string;
   shareId?: string;
-}): void {
+}): boolean {
+  // 返回值：本次更新是否开启了新会话（调用方据此清理该会议的内存缓存）
   if (
     extractedIds.meetingId ||
     extractedIds.recordingId ||
@@ -44,6 +45,7 @@ export function updateMeetingContext(extractedIds: {
         shareId: extractedIds.shareId,
         lastActivityTime: now,
       };
+      return true;
     } else {
       // 补充上下文中缺失的信息
       if (extractedIds.meetingId && !currentMeetingContext.meetingId) {
@@ -70,4 +72,5 @@ export function updateMeetingContext(extractedIds: {
       currentMeetingContext.lastActivityTime = now;
     }
   }
+  return false;
 }

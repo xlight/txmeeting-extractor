@@ -183,10 +183,12 @@ export interface ChapterDetail {
   chapter_id: string; // 章节 ID
   title: string; // 章节标题
   start_time: number; // 开始时间（毫秒）
-  end_time: number; // 结束时间（毫秒）
-  summary: string; // 章节纪要
-  chapter_type: number; // 章节类型
+  end_time?: number; // 结束时间（毫秒，2026-12 实测 get-chapter 不返回该字段）
+  summary?: string; // 章节纪要（get-chapter 不返回，minutes.chapters 可能包含）
+  chapter_type?: number; // 章节类型
   origin_title?: string; // 原始标题
+  orig_title?: string; // 原始标题（get-chapter 字段名）
+  cover_url?: string; // 章节封面图（get-chapter 返回）
   lang?: string; // 语言
 }
 
@@ -210,6 +212,16 @@ export interface ParticipantTimeline {
   user_name: string; // 用户姓名
   avatar_url?: string; // 头像 URL
   total_time: string; // 发言总时长（毫秒字符串）
+  record_id?: string; // 录制 ID（2026-12 实测返回，分页合并键之一）
+  start_time?: string; // 首次发言时间（毫秒字符串）
+  user_key?: string; // 用户密钥（官方用于编辑态校验）
+  is_edit?: boolean; // 名称是否被编辑
+  scope?: Array<{
+    // 发言时间段列表
+    sid: string;
+    start_time: string;
+    end_time: string;
+  }>;
 }
 
 /**
@@ -290,15 +302,44 @@ export type DeepSeekSummaryData = SummaryDataBase;
 
 /**
  * 模板纪要数据
- * 来自 get-mul-summary-and-todo API
+ * 来自 get-mul-summary-and-todo / query-summary-and-note API
+ * 2026-12 实测：正文为 Markdown（summary 字段），不再包含 begin_summary/sub_points
  */
-export type TemplateSummaryData = SummaryDataBase;
+export interface TemplateSummaryData {
+  summary: string; // Markdown 正文
+  draft_summary?: string; // 草稿（Markdown）
+  custom_summary: string; // 自定义纪要（HTML）
+  orig_custom_summary: string; // 原始自定义纪要（HTML）
+  summary_status: number; // 0=生成中, 1=失败, 2=成功
+  lang: string;
+  summary_template_id?: string;
+  summary_template_title?: string;
+}
 
 /**
- * 纪要偏好设置（混元模型）
- * 来自 get-mul-summary-and-todo API
+ * 元宝纪要数据
+ * 来自 get-mul-summary-and-todo / query-summary-and-note API
+ * 2026-12 实测：yuanbao_summary.topic_summary.summary 为 Markdown（model_version=2）
  */
-export type SummaryPreferences = SummaryDataBase;
+export interface YuanbaoSummaryData {
+  summary: string; // Markdown 正文
+  model_version?: number; // 模型版本（2 表示新版 Markdown 输出）
+  custom_summary: string; // 自定义纪要（HTML）
+  orig_custom_summary: string; // 原始自定义纪要（HTML）
+  summary_status: number;
+  lang: string;
+  summary_template_id?: string;
+  summary_template_title?: string;
+}
+
+/**
+ * 纪要偏好（元信息）
+ * 2026-12 实测 summary_preferences = { hunyuan: 2 }，仅表示用户默认纪要类型偏好，
+ * 不是纪要内容，不渲染为卡片
+ */
+export interface SummaryPreferences {
+  hunyuan?: number; // 默认展示的纪要类型（对应 summary_type 枚举）
+}
 
 /**
  * 待办事项数据
@@ -312,6 +353,7 @@ export interface TodoItemData {
   persons: string[]; // 相关人员
   engine_type: number; // 引擎类型
   sort_by: number; // 排序
+  done?: boolean; // 是否完成（来自图文总结 todos 块）
 }
 
 /**
@@ -337,7 +379,7 @@ export interface SmartTopic {
   topic_name: string; // 话题名称
   start_time: string; // 开始时间（毫秒字符串）
   end_time: string; // 结束时间（毫秒字符串）
-  percentage: number; // 话题占会议总时长的百分比
+  percentage: number; // 话题占会议总时长的比例（2026-12 实测为 0~1 小数，如 0.32 表示 32%）
   scope: Array<{
     // 话题包含的时间段片段
     pid: string; // 段落 ID
@@ -377,6 +419,12 @@ export interface TodoData {
     sort_by?: number;
   }>;
   todo_status?: number; // 0=生成中, 1=失败, 2=成功
+  // 2026-12 新增字段
+  draft_todo?: unknown[]; // 草稿待办（仅 engine_type=0 的会展示）
+  custom_todo?: unknown[]; // 用户自定义待办
+  orig_custom_todo?: unknown[]; // 原始自定义待办
+  lang?: string;
+  model_status?: number;
 }
 
 /**
@@ -392,12 +440,18 @@ export interface MeetingCreator {
  * 新版 query API 的 AI 纪要包装结构
  * 正文位于 topic_summary，元信息（状态/模板）在包装层
  */
-export interface SummaryWrapperData extends Partial<SummaryDataBase> {
+export interface SummaryWrapperData extends Omit<Partial<SummaryDataBase>, 'model_status'> {
   topic_summary?: Partial<SummaryDataBase>;
+  topic_summary_switch?: boolean;
+  summary?: string; // Markdown 正文（模板纪要直接结构）
+  draft_summary?: string;
+  model_version?: number;
+  model_status?: number | string;
   data_type?: number;
   summary_template_id?: string;
   summary_template_title?: string;
   remaining_time?: string;
+  default_summay_status?: number;
 }
 
 /**
@@ -447,7 +501,101 @@ export interface ChapterInfo {
   startTime: number; // 开始时间（毫秒）
   endTime: number; // 结束时间（毫秒，计算得出）
   coverUrl?: string; // 封面图 URL
+  origTitle?: string; // 原始标题（未翻译）
   summary?: string; // 章节摘要
+}
+
+// ==================== 图文总结类型（query-summary-and-note） ====================
+
+/**
+ * 图文总结中的栏目（columns 类型组件的子项）
+ */
+export interface GraphicColumn {
+  sub_title: string; // 子标题
+  items: string[]; // 条目列表
+  icon?: string; // 图标标识（官方用于视觉样式）
+  color?: string; // 颜色标识（官方用于视觉样式）
+}
+
+/**
+ * 图文总结组件（按 position_id 排序）
+ * - highlight / single_column：content 为字符串数组
+ * - columns：columns 为栏目列表
+ */
+export interface GraphicComponent {
+  type: 'highlight' | 'columns' | 'single_column' | string; // 组件类型
+  position_id: number; // 排序位置
+  title: string; // 组件标题
+  color?: string;
+  content?: string[]; // highlight / single_column 的条目
+  columns?: GraphicColumn[]; // columns 类型的栏目
+  columns_count?: number;
+  items?: Array<{ task: string; owners: string[]; done?: boolean; deadline?: string }>; // todos 类型的待办（2026-12 实测）
+  paragraph?: string; // highlight 段落
+  bullets?: string[]; // highlight 列表
+  nodes?: Array<{ time?: string; sub_title?: string; description?: string }>; // timeline / outline / steps
+  cards?: Array<{ value?: string | number; unit?: string; description?: string; tone?: string }>; // metric_cards
+  tableColumns?: string[]; // table 列名（避免与 columns 块的 columns 字段同名冲突）
+  rows?: Array<Record<string, string>>; // table 行数据
+}
+
+/**
+ * 智能总结替换块中的多媒体条目（replaces[].multimedias[]）
+ * - loadingImage：保留 id / url / desc / width / height
+ * - loadingGraphic：保留 id / content(JSON 字符串) / desc
+ */
+export interface SummaryMultimedia {
+  id?: string;
+  url?: string;
+  desc?: string;
+  content?: string;
+  width?: number;
+  height?: number;
+}
+
+/**
+ * 智能总结中的结构化替换块（official_template_summary.summary_infos[].replaces[]）
+ */
+export interface SummaryReplacement {
+  id: string;
+  display: string; // loadingImage | loadingGraphic | 其他（忽略）
+  multimedias: SummaryMultimedia[];
+}
+
+/**
+ * 图片块中的单张图片
+ */
+export interface SummaryImage {
+  id?: string;
+  url: string;
+  desc?: string;
+  width?: number;
+  height?: number;
+}
+
+/**
+ * 运行时派生的智能总结保序块（不持久化，由 buildSummaryBlocks 生成）
+ */
+export type SummaryInfoBlock =
+  | { kind: 'markdown'; key: string; content: string }
+  | { kind: 'images'; key: string; images: SummaryImage[] }
+  | { kind: 'graphic'; key: string; desc?: string; graphic: GraphicTemplateSummaryData };
+
+/**
+ * 图文总结数据（来自 graphic_template_summary.summary_infos[0].content，JSON 字符串）
+ */
+export interface GraphicTemplateSummaryData {
+  summary_template_id: string;
+  summary_template_title: string; // 如 "图文总结"
+  theme: string; // 主题
+  description: string; // 描述
+  speaker: string; // 发言人（文本）
+  components: GraphicComponent[]; // 组件列表（按 position_id 排序）
+  raw_text?: string; // content 无法解析为 JSON 时的原始文本兜底
+  spkn_meta?: Record<string, string>; // 发言人 ID → 名称映射
+  skeleton_text?: Record<string, string>; // 官方 UI 的占位文案
+  status: number;
+  lang: string;
 }
 
 /**
@@ -473,7 +621,7 @@ export interface MeetingData {
   highlights?: Highlight[];
   keywords?: string[]; // 关键词
   chapters?: Chapter[]; // 章节（简化版）
-  chapters_source?: 'chapter_details' | 'minutes' | 'timeline'; // 章节来源（timeline 为时间轴兜底，不计入章节统计）
+  chapters_source?: 'chapter_details' | 'minutes' | 'timeline'; // 章节来源（timeline 为无真实章节时的时间轴兜底）
   recording_info?: RecordingInfo; // 录制详细信息
 
   // 新增字段（来自新 API）
@@ -493,10 +641,10 @@ export interface MeetingData {
   // 新增字段（其他AI模型纪要）
   deepseek_summary_data?: DeepSeekSummaryData; // DeepSeek 纪要
   template_summary_data?: TemplateSummaryData; // 模板纪要
-  summary_preferences?: SummaryPreferences; // 纪要偏好设置（混元模型）
+  summary_preferences?: SummaryPreferences; // 纪要偏好（仅元信息：默认纪要类型）
   dsv3_summary_data?: TopicSummaryData; // DSV3 纪要（复用结构）
   qw_summary_data?: TopicSummaryData; // QW 纪要（复用结构）
-  yuanbao_summary_data?: TopicSummaryData; // 元宝纪要（复用结构）
+  yuanbao_summary_data?: YuanbaoSummaryData; // 元宝纪要（Markdown 载荷）
 
   // 新增字段（UI 展示用统计数据）
   statistics?: MeetingStatistics; // 会议统计数据（智能话题、参会人员发言、章节）
@@ -507,6 +655,7 @@ export interface MeetingData {
 
   // 新增字段（来自 query-summary-and-note 和 query-timeline 新版 API）
   official_template_summary_data?: OfficialTemplateSummaryData; // 官方模板纪要（Markdown 格式）
+  graphic_template_summary_data?: GraphicTemplateSummaryData; // 图文总结（结构化）
   timeline_chapters?: Chapter[]; // 时间轴转换的章节列表
   summary_version?: number; // 纪要版本号
 
@@ -622,10 +771,25 @@ export interface GetChapterResponse {
   err_detail?: string;
   msg?: string;
   data?: {
-    chapter_list?: ChapterDetail[];
+    // 2026-12 实测：start_time 为毫秒字符串，不含 end_time/summary/chapter_type，含 cover_url/orig_title
+    chapter_list?: Array<{
+      chapter_id: string;
+      title: string;
+      start_time: string | number; // 毫秒字符串
+      end_time?: string | number;
+      summary?: string;
+      chapter_type?: number;
+      origin_title?: string;
+      orig_title?: string;
+      cover_url?: string;
+      lang?: string;
+    }>;
     chapter_status?: number; // 章节生成状态
     lang?: string;
     model_status?: number;
+    is_audio_detect_complete?: boolean;
+    is_incompleteness_chapter?: boolean; // 章节是否不完整
+    auth_un_id?: string;
   };
   nonce?: string;
   timestamp?: number;
@@ -642,6 +806,10 @@ export interface GetTimeLineResponse {
     timelines?: ParticipantTimeline[]; // 参会人员发言时长列表
     timeline_list?: TimelineEvent[]; // 时间轴事件列表（旧格式，保留兼容性）
     timeline_status?: number;
+    is_audio_detect_complete?: boolean;
+    page?: number; // 当前页码（2026-12 起分页）
+    page_size?: number; // 每页条数（官方固定 50）
+    total_count?: string | number; // 总条数
   };
   nonce?: string;
   timestamp?: number;
@@ -690,21 +858,31 @@ export interface GetMulSummaryAndTodoResponse {
       model_status?: number;
     };
     // DeepSeek 纪要
-    deepseek_summary?: Partial<SummaryDataBase>;
+    deepseek_summary?: SummaryWrapperData | Partial<SummaryDataBase> | null;
     // DeepSeek R1 纪要（新字段）
-    ds_r1_summary?: Partial<SummaryDataBase>;
-    // 模板纪要
-    template_summary?: Partial<SummaryDataBase>;
-    // 混元纪要偏好（字段名 hunyuan，也可能是 summary_preferences）
-    hunyuan?: Partial<SummaryDataBase>;
-    // 纪要偏好（实际 API 返回的字段名）
-    summary_preferences?: Partial<SummaryDataBase>;
+    ds_r1_summary?: SummaryWrapperData | Partial<SummaryDataBase> | null;
+    // 模板纪要（2026-12 实测：Markdown 载荷 summary/draft_summary，无 begin_summary）
+    template_summary?: Partial<TemplateSummaryData> | null;
+    // 混元纪要偏好（旧字段，保留兼容）
+    hunyuan?: SummaryPreferences;
+    // 纪要偏好（2026-12 实测：仅 { hunyuan: number }，表示默认纪要类型）
+    summary_preferences?: SummaryPreferences;
     // DSV3 纪要
-    dsv3_summary?: Partial<SummaryDataBase>;
+    dsv3_summary?: Partial<SummaryDataBase> | null;
+    dsv3_chapter_summary?: unknown | null; // DSV3 分章节纪要（结构待观察）
+    dsv3_speak_summary?: unknown | null; // DSV3 发言人纪要（结构待观察）
     // QW 纪要
-    qw_summary?: Partial<SummaryDataBase>;
-    // 元宝纪要
-    yuanbao_summary?: Partial<SummaryDataBase>;
+    qw_summary?: Partial<SummaryDataBase> | null;
+    qw_todo?: TodoData | null; // QW 待办（Markdown 文本 todo）
+    // 元宝纪要（2026-12 实测：topic_summary.summary 为 Markdown，model_version=2）
+    yuanbao_summary?: {
+      topic_summary?: Partial<TemplateSummaryData> & Partial<SummaryDataBase>;
+      topic_summary_switch?: boolean;
+      [key: string]: unknown;
+    } | null;
+    default_show_summary_type?: number; // 默认展示的纪要类型（summary_type 枚举）
+    hit_qw_gray?: boolean;
+    auth_un_id?: string;
     // 待办事项 (仅在 summary_type=4 时返回；结构见 TodoData)
     todo?: TodoData | null;
     // 旧格式待办列表（保留兼容性）
@@ -740,7 +918,7 @@ export interface GetSmartTopicResponse {
       topic_name: string;
       start_time: string; // 毫秒字符串
       end_time: string; // 毫秒字符串
-      percentage: number; // 百分比
+      percentage: number; // 占比（0~1 小数）
       scope: Array<{
         pid: string;
         start_time: string;
@@ -748,6 +926,9 @@ export interface GetSmartTopicResponse {
       }>;
       orig_name?: string;
     }>;
+    is_audio_detect_complete?: boolean;
+    lang?: string;
+    model_status?: number; // 2=无法生成话题（官方判定）
   };
   nonce?: string;
   timestamp?: number;
@@ -791,7 +972,7 @@ export interface QuerySummaryAndNoteResponse {
     is_audio_detect_complete?: boolean;
     deepseek_summary?: SummaryWrapperData | null; // 包装结构（正文在 topic_summary）
     todo?: TodoData | null; // 与旧版结构相同
-    template_summary?: SummaryWrapperData | null; // 包装结构（正文在 topic_summary）
+    template_summary?: (SummaryWrapperData & Partial<TemplateSummaryData>) | null; // 2026-12 实测为 Markdown 载荷
     official_template_summary?: {
       summary_template_id: string;
       summary_template_title: string; // 如 "智能总结"
@@ -801,12 +982,43 @@ export interface QuerySummaryAndNoteResponse {
         ori_content: string;
         time_list: number[]; // 关联的时间戳（秒）
         type: number;
+        replaces?: SummaryReplacement[];
       }>;
       status: number; // 0=生成中, 1=失败, 2=成功
       lang: string;
+      split_version?: number;
+      has_graphic_summary?: boolean; // 是否存在图文总结
+      spkn_version?: number;
+      spkn_meta?: Record<string, string>; // 发言人 ID → "uid-sp:名称" 映射
     };
     user_note_info?: unknown[];
-    yuanbao_summary?: SummaryWrapperData | null; // 包装结构（正文在 topic_summary）
+    yuanbao_summary?: SummaryWrapperData | null; // 包装结构（正文在 topic_summary.summary，Markdown）
+    voice_recorder_summary?: unknown | null; // 录音笔纪要（结构待观察）
+    graphic_template_summary?: {
+      // 图文总结（结构化 JSON 字符串）
+      summary_template_id: string;
+      summary_template_title: string; // 如 "图文总结"
+      summary_infos: Array<{
+        summary_id: string;
+        content: string; // JSON 字符串：{ theme, description, speaker, components }
+        ori_content: string;
+        time_list: number[];
+        type: number;
+      }>;
+      status: number;
+      lang: string;
+      split_version?: number;
+      spkn_version?: number;
+      spkn_meta?: Record<string, string>;
+      skeleton_text?: Record<string, string>; // 官方 UI 占位文案（如 { speaker: "发言人", theme: "主题摘要" }）
+    } | null;
+    split_version?: number;
+    gray_ui_version?: number;
+    spkn_version?: number;
+    spkn_meta?: Record<string, string>;
+    queue_wait_min?: number;
+    ai_pro_status?: number;
+    voice_quota_state?: unknown | null;
   };
   nonce?: string;
   timestamp?: number;
@@ -849,10 +1061,14 @@ export interface OfficialTemplateSummaryData {
     content: string; // 原始 Markdown 文本
     time_list: number[]; // 毫秒级时间戳
     type: number;
+    replaces?: SummaryReplacement[];
   }>;
   full_markdown: string; // 所有 content 拼接的完整 Markdown
   status: number;
   lang: string;
+  split_version?: number;
+  has_graphic_summary?: boolean;
+  spkn_meta?: Record<string, string>; // 发言人 ID → 名称映射（官方以 "uid-sp:名称" 格式编码）
 }
 
 /**

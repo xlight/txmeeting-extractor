@@ -5,6 +5,7 @@
 import React, { useCallback, useMemo } from 'react';
 import { ChapterSummaryData } from '../../../types/meeting';
 import { chapterSummaryToMarkdown } from '../../utils/markdown';
+import { sanitizeHtml } from '../../utils/sanitize';
 import styles from './Card.module.css';
 
 interface ChapterSummaryCardProps {
@@ -47,7 +48,7 @@ export const ChapterSummaryCard = React.memo<ChapterSummaryCardProps>(
               <h3 className={styles.sectionTitle}>自定义章节纪要</h3>
               <div
                 className={styles.htmlContent}
-                dangerouslySetInnerHTML={{ __html: data.custom_summary }}
+                dangerouslySetInnerHTML={{ __html: sanitizeHtml(data.custom_summary) }}
               />
             </div>
           ) : null}

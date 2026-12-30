@@ -11,6 +11,8 @@ import {
   formatBytes,
 } from '../../utils/format';
 import type { RecordingInfo } from '../../../types/meeting';
+import { buildOverviewTopics } from '../../utils/overview-topics';
+import { resolveChapterInfos } from '../../../utils/chapter-stats';
 import styles from './OverviewView.module.css';
 
 export function OverviewView() {
@@ -49,6 +51,8 @@ export function OverviewView() {
     transcript,
     participants,
     chapters,
+    chapter_details,
+    statistics,
     todo_list,
     todo_items,
     smart_topics,
@@ -67,11 +71,16 @@ export function OverviewView() {
   const transcriptWordCount =
     transcript?.reduce((sum, item) => sum + item.text.length, 0) || 0;
   const participantsCount = participants?.length || 0;
-  // 章节数量口径：仅统计真正的会议章节；timeline 为时间轴兜底，不计入章节统计
-  const hasRealChapters = !!chapters_source && chapters_source !== 'timeline';
-  const chaptersCount = hasRealChapters ? chapters?.length || 0 : 0;
+  // 章节数量与统计视图同源：statistics.chapters 优先；旧缓存（statistics.chapters 缺失或为空）
+  // 且 chapters 非空时按 chapters 读时回退派生，与后台统计共用同一实现，不写回 storage。
+  const chaptersCount = resolveChapterInfos(statistics?.chapters, chapters, {
+    meetingDuration: metadata?.duration || 0,
+    chapterDetails: chapter_details,
+  }).length;
   const timelineCount =
     chapters_source === 'timeline' ? timeline_chapters?.length || 0 : 0;
+  // 智能话题预览：statistics.topics 优先，否则 smart_topics 归一化（0~100）
+  const overviewTopics = buildOverviewTopics(statistics, smart_topics);
 
   // 检查新纪要数据是否可用
   // 主题纪要：旧链路 topic_summary_data 优先，回退新版 query API 的 deepseek_summary（主题摘要）
@@ -276,7 +285,7 @@ export function OverviewView() {
         </div>
         {timelineCount > 0 && (
           <div className={styles.timelineHint}>
-            ℹ️ 检测到 {timelineCount} 段时间轴事件（非会议章节，未计入章节数量）
+            ℹ️ 当前章节由时间轴事件转换而来（{timelineCount} 段）
           </div>
         )}
       </div>
@@ -345,7 +354,7 @@ export function OverviewView() {
         )}
 
       {/* 智能话题/待办引导提示（页面无数据入口时） */}
-      {(!smart_topics || smart_topics.length === 0) && (
+      {overviewTopics.length === 0 && (
         <div className={styles.hintBox}>
           ⚠️ 智能话题数据需要页面发起请求才能获取：请先在腾讯会议记录页打开「智能话题」标签，再回到本插件刷新查看。
         </div>
@@ -358,29 +367,31 @@ export function OverviewView() {
         )}
 
       {/* 智能话题预览 */}
-      {smart_topics && smart_topics.length > 0 && (
+      {overviewTopics.length > 0 && (
         <div className={styles.card}>
           <h2 className={styles.cardTitle}>🔖 智能话题</h2>
           <div className={styles.topicsList}>
-            {smart_topics.slice(0, 5).map((topic, index) => (
-              <div key={topic.topic_id} className={styles.topicItem}>
+            {overviewTopics.slice(0, 5).map((topic, index) => (
+              <div key={topic.id || index} className={styles.topicItem}>
                 <div className={styles.topicHeader}>
                   <span className={styles.topicNumber}>#{index + 1}</span>
-                  <span className={styles.topicName}>{topic.topic_name}</span>
+                  <span className={styles.topicName}>{topic.name}</span>
                 </div>
                 <div className={styles.topicMeta}>
                   <span className={styles.topicPercentage}>
-                    占比 {(topic.percentage * 100).toFixed(1)}%
+                    占比 {topic.percentage.toFixed(1)}%
                   </span>
-                  <span className={styles.topicSegments}>
-                    {topic.scope.length} 个片段
-                  </span>
+                  {topic.segments !== undefined && (
+                    <span className={styles.topicSegments}>
+                      {topic.segments} 个片段
+                    </span>
+                  )}
                 </div>
               </div>
             ))}
-            {smart_topics.length > 5 && (
+            {overviewTopics.length > 5 && (
               <div className={styles.moreTopics}>
-                还有 {smart_topics.length - 5} 个话题...
+                还有 {overviewTopics.length - 5} 个话题...
               </div>
             )}
           </div>

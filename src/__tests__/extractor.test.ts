@@ -998,7 +998,9 @@ describe('Extractor Utility Functions', () => {
       };
       const result = extractFromQuerySummaryAndNote(mockResponse);
       expect(result.template_summary_data).toBeDefined();
-      expect(result.template_summary_data!.begin_summary).toBe('直接结构开场');
+      // 旧结构（begin_summary/sub_points）回退转换为 Markdown 正文
+      expect(result.template_summary_data!.summary).toBe('直接结构开场');
+      expect(result.template_summary_data!.summary_status).toBe(2);
     });
 
     it('should fallback to wrapper custom text when topic_summary has no content', () => {
@@ -1015,7 +1017,8 @@ describe('Extractor Utility Functions', () => {
       const result = extractFromQuerySummaryAndNote(mockResponse);
       expect(result.yuanbao_summary_data).toBeDefined();
       expect(result.yuanbao_summary_data!.custom_summary).toBe('包装层富文本');
-      expect(result.yuanbao_summary_data!.begin_summary).toBe('');
+      // 无 Markdown 正文时 summary 为空，仅保留包装层 custom 文本
+      expect(result.yuanbao_summary_data!.summary).toBe('');
     });
   });
 

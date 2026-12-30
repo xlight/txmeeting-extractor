@@ -4,6 +4,7 @@
  */
 
 import React, { useCallback, useMemo } from 'react';
+import { resolveChapterInfos } from '../../../utils/chapter-stats';
 import {
   PieChart,
   Pie,
@@ -53,14 +54,22 @@ export function ChaptersView() {
     chapters: [],
   };
 
-  // 时间轴事件（query-timeline，新版页面稳定可得，标注为非章节）
+  // 时间轴事件（query-timeline，新版页面稳定可得；无真实章节时作为章节来源，否则作为独立信息区块）
   const timelineChapters = meetingData?.timeline_chapters || [];
+
+  // 会议章节：statistics.chapters 优先；旧缓存为空且 chapters 非空时读时回退派生（与后台统计同一实现）
+  const chapterInfos = resolveChapterInfos(statistics.chapters, meetingData?.chapters, {
+    meetingDuration: meetingData?.metadata?.duration || 0,
+    chapterDetails: meetingData?.chapter_details,
+  });
 
   // 检查数据可用性
   const hasTopics = statistics.topics.length > 0;
   const hasParticipants = statistics.participants.length > 0;
-  const hasChapters = statistics.chapters.length > 0;
-  const hasTimeline = timelineChapters.length > 0;
+  const hasChapters = chapterInfos.length > 0;
+  // 时间轴作为章节来源时已计入「会议章节」，不再渲染独立「时间轴」区块，避免重复
+  const chaptersFromTimeline = meetingData?.chapters_source === 'timeline';
+  const hasTimeline = timelineChapters.length > 0 && !chaptersFromTimeline;
   const hasAnyData = hasTopics || hasParticipants || hasChapters || hasTimeline;
 
   // 生成导航项
@@ -178,22 +187,23 @@ export function ChaptersView() {
             <div className={styles.sectionHeader}>
               <span className={styles.sectionIcon}>📑</span>
               <h3 className={styles.sectionTitle}>
-                会议章节 ({statistics.chapters.length})
+                会议章节 ({chapterInfos.length})
+                {chaptersFromTimeline ? ' · 来自时间轴' : ''}
               </h3>
             </div>
             <div className={styles.sectionContent}>
-              <ChaptersChart chapters={statistics.chapters} />
+              <ChaptersChart chapters={chapterInfos} />
             </div>
           </div>
         )}
 
-        {/* 时间轴（新版页面稳定可得，标注为非章节） */}
+        {/* 时间轴（独立信息区块：仅在存在真实章节、时间轴未作为章节来源时展示） */}
         {hasTimeline && (
           <div id="timeline" className={styles.section}>
             <div className={styles.sectionHeader}>
               <span className={styles.sectionIcon}>⏱️</span>
               <h3 className={styles.sectionTitle}>
-                时间轴 ({timelineChapters.length}) · 非章节
+                时间轴 ({timelineChapters.length})
               </h3>
             </div>
             <div className={styles.sectionContent}>
@@ -225,7 +235,7 @@ function TimelineList({ events }: TimelineListProps) {
             ? Math.max(0, event.end_time - event.start_time)
             : undefined;
         return (
-          <div key={event.id || index} className={styles.timelineItem}>
+          <div key={event.id ? event.id : `timeline-${index}`} className={styles.timelineItem}>
             <div className={styles.timelineMarker}></div>
             <div className={styles.timelineBody}>
               <div className={styles.timelineTime}>
@@ -485,6 +495,20 @@ function ChaptersChart({ chapters }: ChaptersChartProps) {
       <div className={styles.chaptersList}>
         {chapters.map((chapter, index) => (
           <div key={chapter.id} className={styles.chapterItem}>
+            {/* 章节封面（get-chapter.cover_url，有则显示） */}
+            {chapter.coverUrl ? (
+              <img
+                className={styles.chapterCover}
+                src={chapter.coverUrl}
+                alt={`第 ${index + 1} 章封面`}
+                loading="lazy"
+                referrerPolicy="no-referrer"
+                onError={(e) => {
+                  // 封面加载失败（链接过期/跨域）时隐藏，避免破图
+                  (e.target as HTMLImageElement).style.display = 'none';
+                }}
+              />
+            ) : null}
             <div className={styles.chapterHeader}>
               <span className={styles.chapterNumber}>第 {index + 1} 章</span>
               <span className={styles.chapterTitle}>{chapter.title}</span>
